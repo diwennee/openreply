@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const request = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/zernio/client', () => ({ zernioRequest: request }));
-import { listInstagramAccounts, ensureWebhook } from '@/lib/zernio/manage-remote';
+import { listInstagramAccounts, ensureSharedWebhook, ensureWebhook, isSharedWebhookUrl } from '@/lib/zernio/manage-remote';
 
 beforeEach(() => request.mockReset());
 describe('Zernio workspace management', () => {
@@ -50,4 +50,40 @@ it('moves the saved installation webhook when the public base URL changes', asyn
   await ensureWebhook({ apiKey: 'key', workspaceId: 'ws', secret: 'secret', baseUrl: 'https://new.example', webhookId: 'ours' });
   expect(request.mock.calls[1][0]).toMatchObject({ method: 'PUT', body: { _id: 'ours', url: 'https://new.example/api/zernio/webhook/ws' } });
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+describe('instance-wide Zernio webhook', () => {
+  it('reuses the one subscription for every workspace on the account', async () => {
+    request.mockResolvedValueOnce({ webhooks: [{ _id: 'shared', url: 'https://open.example/api/zernio/webhook' }] }).mockResolvedValueOnce({});
+    expect(await ensureSharedWebhook({ apiKey: 'key', workspaceId: 'ws2', secret: 'shared-secret', baseUrl: 'https://open.example' })).toBe('shared');
+    expect(request.mock.calls[1][0]).toMatchObject({ method: 'PUT', body: { _id: 'shared', url: 'https://open.example/api/zernio/webhook', secret: 'shared-secret' } });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+  it('creates it once and drops the workspace webhook it replaces', async () => {
+    request.mockResolvedValueOnce({ webhooks: [
+      { _id: 'other', url: 'https://customer.example/hook' },
+      { _id: 'old', url: 'https://open.example/api/zernio/webhook/ws' },
+    ] }).mockResolvedValueOnce({ webhook: { _id: 'shared' } }).mockResolvedValueOnce({});
+    expect(await ensureSharedWebhook({ apiKey: 'key', workspaceId: 'ws', secret: 's', baseUrl: 'https://open.example', webhookId: 'old' })).toBe('shared');
+    expect(request.mock.calls[1][0]).toMatchObject({ method: 'POST', body: { url: 'https://open.example/api/zernio/webhook' } });
+    expect(request.mock.calls[2][0]).toMatchObject({ method: 'DELETE', path: '/webhooks/settings?id=old' });
+  });
+  it('never deletes a webhook that belongs to another workspace or integration', async () => {
+    request.mockResolvedValueOnce({ webhooks: [
+      { _id: 'shared', url: 'https://open.example/api/zernio/webhook' },
+      { _id: 'theirs', url: 'https://open.example/api/zernio/webhook/other-ws' },
+    ] }).mockResolvedValueOnce({});
+    await ensureSharedWebhook({ apiKey: 'key', workspaceId: 'ws', secret: 's', baseUrl: 'https://open.example', webhookId: 'theirs' });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+  it('does not repoint the shared subscription when a workspace goes back to its own webhook', async () => {
+    request.mockResolvedValueOnce({ webhooks: [{ _id: 'shared', url: 'https://open.example/api/zernio/webhook' }] }).mockResolvedValueOnce({ webhook: { _id: 'own' } });
+    expect(await ensureWebhook({ apiKey: 'key', workspaceId: 'ws', secret: 's', baseUrl: 'https://open.example', webhookId: 'shared' })).toBe('own');
+    expect(request.mock.calls[1][0]).toMatchObject({ method: 'POST', body: { url: 'https://open.example/api/zernio/webhook/ws' } });
+  });
+  it('recognises the shared path under any public URL', () => {
+    expect(isSharedWebhookUrl('https://old.example/api/zernio/webhook')).toBe(true);
+    expect(isSharedWebhookUrl('https://open.example/api/zernio/webhook/ws')).toBe(false);
+    expect(isSharedWebhookUrl('not a url')).toBe(false);
+  });
 });

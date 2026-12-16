@@ -2,11 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { prisma } from '@/lib/db/client';
-import { getBaseUrl } from '@/lib/env';
+import { getBaseUrl, getZernioSharedWebhookSecret } from '@/lib/env';
 import { decryptToken, encryptToken } from '@/lib/meta/oauth';
 import { zernioRequest } from '@/lib/zernio/client';
 import { withConnectionLock } from '@/lib/zernio/lock-connection';
-import { ensureWebhook, listInstagramAccounts, listProfiles, listWebhooks } from '@/lib/zernio/manage-remote';
+import { ensureSharedWebhook, ensureWebhook, isSharedWebhookUrl, listInstagramAccounts, listProfiles, listWebhooks } from '@/lib/zernio/manage-remote';
 import { ConnectionError, readBody, withZernioManagement } from '@/lib/zernio/route-handler';
 
 const keyBodySchema = z.object({ apiKey: z.string().trim().min(10).max(512) });
@@ -44,7 +44,10 @@ export const PUT = withZernioManagement(async ({ workspaceId }, request) => {
     if (connection.profileId && connection.profileId !== profileId && await tx.instagramAccount.count({ where: { workspaceId, provider: 'ZERNIO' } })) {
       throw new ConnectionError('Disconnect this workspace’s Zernio accounts before changing profile.');
     }
-    const webhookId = await ensureWebhook({ apiKey: connection.apiKey, workspaceId, secret: decryptToken(connection.webhookSecret), baseUrl: getBaseUrl(), webhookId: connection.webhookId });
+    const sharedSecret = getZernioSharedWebhookSecret();
+    const webhookId = sharedSecret
+      ? await ensureSharedWebhook({ apiKey: connection.apiKey, workspaceId, secret: sharedSecret, baseUrl: getBaseUrl(), webhookId: connection.webhookId })
+      : await ensureWebhook({ apiKey: connection.apiKey, workspaceId, secret: decryptToken(connection.webhookSecret), baseUrl: getBaseUrl(), webhookId: connection.webhookId });
     await tx.zernioConnection.update({ where: { workspaceId }, data: { profileId, webhookId } });
   });
   return NextResponse.json({ success: true });
@@ -57,7 +60,8 @@ export const DELETE = withZernioManagement(async ({ workspaceId }) => {
     const connection = { ...saved, apiKey: decryptToken(saved.apiKey) };
     if (await tx.instagramAccount.count({ where: { workspaceId, provider: 'ZERNIO' } })) throw new ConnectionError('Disconnect this workspace’s Zernio accounts first.');
     const ours = (await listWebhooks(connection.apiKey)).find(w => w._id === connection.webhookId);
-    if (ours) await zernioRequest({ apiKey: connection.apiKey, path: `/webhooks/settings?id=${encodeURIComponent(ours._id)}`, method: 'DELETE' });
+    // The instance-wide subscription stays: other workspaces on this Zernio account still use it.
+    if (ours && !isSharedWebhookUrl(ours.url)) await zernioRequest({ apiKey: connection.apiKey, path: `/webhooks/settings?id=${encodeURIComponent(ours._id)}`, method: 'DELETE' });
     await tx.zernioConnection.delete({ where: { workspaceId } });
   });
   return NextResponse.json({ success: true });

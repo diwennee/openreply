@@ -25,6 +25,14 @@ You do **not** need the direct Meta environment variables (`INSTAGRAM_APP_ID`, `
 
 There is one saved Zernio connection and selected profile per workspace. Existing direct Meta accounts stay direct Meta; this integration does not migrate providers. An account already connected elsewhere or through the other provider cannot be silently imported over that connection.
 
+## Many workspaces on one Zernio account
+
+By default each workspace registers its own Zernio webhook. Zernio subscriptions are account-wide and capped per Zernio user, so an instance that connects many workspaces with the same Zernio account receives every event once per workspace and eventually cannot register more webhooks.
+
+Set `ZERNIO_WEBHOOK_SECRET` (at least 32 characters, the same on every web replica) to share one webhook per Zernio account instead. It points to `/api/zernio/webhook`, and OpenReply sends each event to the workspace that imported the Instagram account it names. Events for accounts no workspace imported are dropped before anything is stored.
+
+To move an existing instance, set the variable and select each workspace's profile again in **Settings**. The first workspace creates the shared webhook, the others reuse it, and each removes its own webhook as it moves. Removing a workspace's Zernio connection leaves the shared webhook in place for the others. To go back, unset the variable and select the profile again: each workspace registers its own webhook, and you can delete the shared one in Zernio.
+
 ## Feature availability
 
 | Feature | Zernio behavior |
