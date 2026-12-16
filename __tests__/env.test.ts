@@ -3,6 +3,7 @@ import {
   getEncryptionKeyHex,
   getMetaGraphApiVersion,
   getMissingInstagramOAuthEnv,
+  getZernioSharedWebhookSecret,
   isDemoHostname,
   isEmailAllowedToSignIn,
   requireEnv,
@@ -93,5 +94,17 @@ describe("demo hosts", () => {
     expect(isDemoHostname("replies.example.com")).toBe(false);
     expect(isDemoHostname("notopenreply.dev")).toBe(false);
     expect(isDemoHostname("openreply.dev.example.com")).toBe(false);
+  });
+});
+
+describe("instance-wide Zernio webhook secret", () => {
+  it("is off unless set", () => {
+    vi.stubEnv("ZERNIO_WEBHOOK_SECRET", "");
+    expect(getZernioSharedWebhookSecret()).toBeNull();
+  });
+
+  it("rejects a short secret", () => {
+    vi.stubEnv("ZERNIO_WEBHOOK_SECRET", "short");
+    expect(() => getZernioSharedWebhookSecret()).toThrow("at least 32 characters");
   });
 });

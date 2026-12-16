@@ -107,6 +107,7 @@ Copy `.env.example` to `.env` for local work, or set these in Vercel and Railway
 | `EMAIL_FROM` | A sender on a domain you verified in Resend. The placeholder will not deliver. |
 | `ALLOWED_EMAILS` | Optional. Comma-separated allowlist of addresses that may sign in, case insensitive. Unset, anyone who reaches your public URL can request a magic link and gets their own workspace, which is worth closing on an instance you run for yourself. |
 | `EMAIL_SERVER` | Optional. An SMTP URL, for example `smtps://login%40example.com:password@mail.example.com:465`. Set it to send magic links through your own mail server instead of Resend; then `RESEND_API_KEY` is not needed. URL-encode special characters in the user and password (`@` becomes `%40`). Port 465 with `smtps://` is implicit TLS, port 587 with `smtp://` is STARTTLS. |
+| `ZERNIO_WEBHOOK_SECRET` | Optional, Zernio only. A random secret of at least 32 characters (`openssl rand -hex 32`). Set it when many workspaces share one Zernio account: they then share one webhook instead of one each. See [Many workspaces on one Zernio account](zernio.md#many-workspaces-on-one-zernio-account). |
 
 **Direct Meta only.** Leave these unset if all accounts use Zernio:
 

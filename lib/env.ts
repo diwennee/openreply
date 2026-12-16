@@ -60,6 +60,25 @@ export function getMetaGraphApiVersion(): string {
   return process.env.META_GRAPH_API_VERSION ?? "v25.0";
 }
 
+/**
+ * Optional instance-wide Zernio webhook.
+ *
+ * Zernio webhooks are account-wide and capped per Zernio user, so an instance
+ * that serves many workspaces with one Zernio account runs out of webhooks and
+ * receives every event once per workspace. Setting ZERNIO_WEBHOOK_SECRET makes
+ * every workspace share one subscription per Zernio account, delivered to
+ * /api/zernio/webhook and routed to its workspace by the account id. Left
+ * unset, each workspace keeps its own webhook, exactly as before.
+ */
+export function getZernioSharedWebhookSecret(): string | null {
+  const value = process.env.ZERNIO_WEBHOOK_SECRET?.trim();
+  if (!value) return null;
+  if (value.length < 32) {
+    throw new Error("ZERNIO_WEBHOOK_SECRET must be at least 32 characters");
+  }
+  return value;
+}
+
 // Meta apps created from October 2026 only offer "API setup with Unified
 // login" (issues #103, #104). Setting the login configuration's ID makes new
 // connections go through Unified login, with META_APP_ID and
