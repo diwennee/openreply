@@ -209,9 +209,12 @@ export function matchKeywords(
       );
       // Unicode-aware "whole word": the keyword must not be flanked by another
       // letter or number. Lookarounds replace ASCII `\b`, which never fires
-      // between two non-Latin characters.
+      // between two non-Latin characters. Combining marks count as part of the
+      // word too: the vowel sign after "बुक" in "बुकिंग" means the word goes on.
+      // The one exception is a trailing Devanagari nukta (U+093C), which many
+      // people leave out, so a "चीज" keyword still matches "चीज़".
       const regex = new RegExp(
-        `(?<![\\p{L}\\p{N}])${escapedKeyword}(?![\\p{L}\\p{N}])`,
+        `(?<![\\p{L}\\p{N}\\p{M}])${escapedKeyword}(?!\\u093C?(?!\\u093C)[\\p{L}\\p{N}\\p{M}])`,
         "iu"
       );
       if (regex.test(compareText)) {
