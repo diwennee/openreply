@@ -323,6 +323,7 @@ async function holdComment(
     automationId,
     commentId,
     status: { not: "SENT" as const },
+    dmSentAt: null,
     dmDeliveryUnconfirmed: ownsClaim,
     attempts: { lt: MAX_COMMENT_SEND_ATTEMPTS },
   };
@@ -466,7 +467,10 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       existingLog.dmDeliveryUnconfirmed = true;
     }
 
-    const alreadyDmd = existingLog?.status === "SENT";
+    // dmSentAt is the delivery record: a row can carry it under another status
+    // (older workers overwrote a sent row with FAILED), and sending again would
+    // repeat a DM the commenter already has.
+    const alreadyDmd = existingLog?.status === "SENT" || Boolean(existingLog?.dmSentAt);
     const alreadyPublicReplied = Boolean(existingLog?.publicReplySentAt);
     const needsDm = !alreadyDmd && !existingLog?.dmDeliveryUnconfirmed &&
       (existingLog?.attempts ?? 0) < MAX_COMMENT_SEND_ATTEMPTS;
@@ -502,10 +506,11 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           status: "FAILED",
           errorMessage: "No Instagram access token available",
         },
-        update: {
-          status: "FAILED",
-          errorMessage: "No Instagram access token available",
-        },
+        // The DM may already be sent, with only the public reply left to
+        // retry: keep the row's delivery status and record the reply failure.
+        update: alreadyDmd
+          ? { publicReplyError: "No Instagram access token available" }
+          : { status: "FAILED", errorMessage: "No Instagram access token available" },
       });
       continue;
     }
@@ -536,10 +541,11 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           status: "FAILED",
           errorMessage: "Failed to decrypt Instagram access token",
         },
-        update: {
-          status: "FAILED",
-          errorMessage: "Failed to decrypt Instagram access token",
-        },
+        // The DM may already be sent, with only the public reply left to
+        // retry: keep the row's delivery status and record the reply failure.
+        update: alreadyDmd
+          ? { publicReplyError: "Failed to decrypt Instagram access token" }
+          : { status: "FAILED", errorMessage: "Failed to decrypt Instagram access token" },
       });
       continue;
     }
