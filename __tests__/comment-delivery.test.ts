@@ -152,4 +152,14 @@ describe.skipIf(!databaseUrl)("durable comment delivery on Postgres", () => {
       false,
     );
   });
+  it("never claims a DM that has a recorded send, whatever its status", async () => {
+    const row = await seed("sent-then-overwritten");
+    await state.db.dmLog.update({
+      where: { id: row.id },
+      data: { status: "FAILED", dmSentAt: new Date(), attempts: 1 },
+    });
+    expect(
+      await claimCommentDelivery("automation", "sent-then-overwritten", "dm"),
+    ).toBe(false);
+  });
 });

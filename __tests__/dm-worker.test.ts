@@ -2132,6 +2132,26 @@ describe("ambiguous Meta sends and durable comment claims", () => {
     expect(mockReleaseWorkspaceDMReservation).not.toHaveBeenCalled();
   });
 
+  it("treats a recorded send as final even when the row says FAILED", async () => {
+    const { sendCommentReply } = await import("@/lib/meta/client");
+    vi.mocked(sendCommentReply).mockResolvedValue({ id: "public-reply" });
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, openingDmEnabled: true, openingDmMessage: "Hi", openingDmButtonLabel: "Send it", publicReplyEnabled: true, publicReplyMessages: ["Check your DMs"] }]);
+    mockPrisma.dmLog.findUnique.mockResolvedValue({ status: "FAILED", attempts: 1, dmDeliveryUnconfirmed: false, dmSentAt: new Date(), publicReplySentAt: null, publicReplyDeliveryUnconfirmed: false });
+    await getProcessor()(createMockJob());
+    expect(sendCommentReply).toHaveBeenCalledTimes(1);
+    expect(mockSendPrivateReplyWithButton).not.toHaveBeenCalled();
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+    expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+  });
+
+  it("keeps a sent DM's status when a public reply retry cannot load the token", async () => {
+    mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, publicReplyEnabled: true, publicReplyMessages: ["Check your DMs"], instagramAccount: { ...mockAutomation.instagramAccount, accessToken: null } }]);
+    mockPrisma.dmLog.findUnique.mockResolvedValue({ status: "SENT", attempts: 1, dmDeliveryUnconfirmed: false, dmSentAt: new Date(), publicReplySentAt: null, publicReplyDeliveryUnconfirmed: false });
+    await getProcessor()(createMockJob());
+    expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { publicReplyError: "No Instagram access token available" } }));
+    expect(mockSendPrivateReply).not.toHaveBeenCalled();
+  });
+
   it("does not send at all when storing the claim fails", async () => {
     mockPrisma.dmLog.updateMany.mockRejectedValue(new Error("Database unavailable"));
     await expect(getProcessor()(createMockJob())).rejects.toThrow("Database unavailable");

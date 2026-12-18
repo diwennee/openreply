@@ -246,12 +246,13 @@ async function sweepCampaign({
       },
       select: {
         commentId: true, status: true, attempts: true, errorMessage: true,
-        dmDeliveryUnconfirmed: true, publicReplySentAt: true,
+        dmDeliveryUnconfirmed: true, dmSentAt: true, publicReplySentAt: true,
         publicReplyDeliveryUnconfirmed: true,
       },
     });
     const handledSet = new Set(logs.filter((log) => {
-      const dmStopped = log.status === "SENT" || log.status === "SKIPPED_PLAN_LIMIT" ||
+      const dmStopped = log.status === "SENT" || Boolean(log.dmSentAt) ||
+        log.status === "SKIPPED_PLAN_LIMIT" ||
         log.dmDeliveryUnconfirmed || log.attempts >= MAX_COMMENT_SEND_ATTEMPTS ||
         (log.status === "FAILED" && hasLegacyUnconfirmedDelivery(log.errorMessage));
       const replyStopped = !automation.publicReplyEnabled ||
