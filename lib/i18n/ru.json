@@ -468,5 +468,9 @@
   "{name} Campaign Report": "Отчёт по кампании «{name}»",
   "{type} post": "Пост {type}",
   "”": "»",
-  "← Campaigns": "← Кампании"
+  "← Campaigns": "← Кампании",
+  "DMs closed": "Директ закрыт",
+  "If their DMs are closed, reply instead": "Если директ закрыт, ответить так",
+  "I couldn't DM you. Send me a message and I'll reply! 💌": "Не получилось написать тебе в директ. Напиши мне, и я отвечу! 💌",
+  "Posted on the comment only when Instagram refuses the DM because their messages are closed. Leave empty to post nothing.": "Публикуется под комментарием, только когда Instagram не даёт отправить сообщение, потому что директ закрыт. Оставьте пустым, чтобы ничего не публиковать."
 }

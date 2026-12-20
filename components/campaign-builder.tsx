@@ -53,6 +53,7 @@ interface LoadedCampaign {
   publicReplyEnabled: boolean;
   publicReplyMessage: string | null;
   publicReplyMessages: string[];
+  dmClosedReplyMessages?: string[];
   isActive: boolean;
   instagramAccountId: string;
   trackedLinks?: { destinationUrl: string; label?: string | null }[];
@@ -165,6 +166,7 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
 
   const [publicReplyEnabled, setPublicReplyEnabled] = useState(false);
   const [publicReplyMessages, setPublicReplyMessages] = useState<string[]>([""]);
+  const [dmClosedReplyMessages, setDmClosedReplyMessages] = useState<string[]>([""]);
 
   const [openingDmEnabled, setOpeningDmEnabled] = useState(false);
   const [openingDmMessage, setOpeningDmMessage] = useState("");
@@ -271,6 +273,9 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
             : c.publicReplyMessage
               ? [c.publicReplyMessage]
               : [""]
+        );
+        setDmClosedReplyMessages(
+          c.dmClosedReplyMessages?.length ? c.dmClosedReplyMessages : [""]
         );
         setOpeningDmEnabled(c.openingDmEnabled);
         setOpeningDmMessage(c.openingDmMessage ?? "");
@@ -421,6 +426,9 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
       publicReplyMessages: publicReplyEnabled
         ? publicReplyMessages.map((m) => m.trim()).filter(Boolean)
         : [],
+      dmClosedReplyMessages: dmClosedReplyMessages
+        .map((m) => m.trim())
+        .filter(Boolean),
       trackedDestinationUrl: trackedDestinationUrl.trim() || "",
       linkButtonLabel: linkButtonLabel.trim() || "Open link",
       secondaryDestinationUrl: secondaryDestinationUrl.trim() || "",
@@ -812,6 +820,52 @@ export default function CampaignBuilder({ mode, campaignId }: CampaignBuilderPro
               </p>
             </div>
           )}
+          <div className="space-y-2 rounded-lg border border-border px-3 py-2.5">
+            <span className="text-sm text-foreground">
+              {t("If their DMs are closed, reply instead")}
+            </span>
+            {dmClosedReplyMessages.map((msg, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <input
+                  value={msg}
+                  onChange={(e) =>
+                    setDmClosedReplyMessages((prev) =>
+                      prev.map((m, idx) => (idx === i ? e.target.value : m))
+                    )
+                  }
+                  placeholder={t("I couldn't DM you. Send me a message and I'll reply! 💌")}
+                  maxLength={1000}
+                  className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none"
+                />
+                {dmClosedReplyMessages.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDmClosedReplyMessages((prev) =>
+                        prev.filter((_, idx) => idx !== i)
+                      )
+                    }
+                    className="shrink-0 px-2 text-muted hover:text-error"
+                    aria-label={t("Remove reply")}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+            ))}
+            {dmClosedReplyMessages.length < 10 && (
+              <button
+                type="button"
+                onClick={() => setDmClosedReplyMessages((prev) => [...prev, ""])}
+                className="text-xs font-medium text-accent hover:underline"
+              >
+                {t("+ Add another reply")}
+              </button>
+            )}
+            <p className="text-xs text-muted">
+              {t("Posted on the comment only when Instagram refuses the DM because their messages are closed. Leave empty to post nothing.")}
+            </p>
+          </div>
         </Section>
 
         <Section title={t("They will get")}>

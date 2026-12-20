@@ -987,7 +987,7 @@ describe("DM Worker — one private reply per comment", () => {
     );
   });
 
-  it("should fail an isolated thread refusal as before, but count it", async () => {
+  it("should mark an isolated thread refusal as DMs closed, and count it", async () => {
     mockPrisma.automation.findMany.mockResolvedValue([mockAutomation]);
     mockSendPrivateReply.mockRejectedValue(
       new MetaApiError(
@@ -999,13 +999,12 @@ describe("DM Worker — one private reply per comment", () => {
     );
 
     const processor = getProcessor();
-    await expect(processor(createMockJob())).rejects.toThrow(
-      "The thread owner has archived or deleted this conversation"
-    );
+    // Final for the comment: a retry would get the same refusal.
+    await expect(processor(createMockJob())).resolves.toBeUndefined();
 
     expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ status: "FAILED" }),
+        data: expect.objectContaining({ status: "DMS_CLOSED" }),
       })
     );
     // Counted, in case it turns out to be part of an account-wide block.
@@ -2158,7 +2157,15 @@ it("retains the public reply claim if sending succeeded but its log write failed
   const { sendCommentReply } = await import("@/lib/meta/client");
   vi.mocked(sendCommentReply).mockResolvedValue({ id: "public-reply" });
   mockPrisma.automation.findMany.mockResolvedValue([{ ...mockAutomation, publicReplyEnabled: true, publicReplyMessages: ["Sent!"] }]);
-  mockPrisma.dmLog.update.mockRejectedValueOnce(new Error("Lost database connection after public send"));
+  // The public reply now follows the DM, so fail only the public reply's log write.
+  let failed = false;
+  mockPrisma.dmLog.update.mockImplementation(async (args: { data?: Record<string, unknown> }) => {
+    if (!failed && args?.data && "publicReplySentAt" in args.data) {
+      failed = true;
+      throw new Error("Lost database connection after public send");
+    }
+    return {};
+  });
   const process = getProcessor();
   await process(createMockJob());
   expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ publicReplyDeliveryUnconfirmed: true }) }));
@@ -2166,4 +2173,76 @@ it("retains the public reply claim if sending succeeded but its log write failed
   await process({ ...createMockJob(), id: "next-poll" });
   expect(sendCommentReply).toHaveBeenCalledTimes(1);
   expect(mockSendPrivateReply).toHaveBeenCalledTimes(1);
+});
+
+describe("DM Worker — one public reply per comment", () => {
+  const closedRefusal = () =>
+    new MetaApiError(551, 1545041, undefined, "This person isn't available right now.");
+
+  beforeEach(async () => {
+    const { sendCommentReply } = await import("@/lib/meta/client");
+    vi.mocked(sendCommentReply).mockReset();
+    vi.mocked(sendCommentReply).mockResolvedValue({ id: "public-reply" });
+  });
+
+  it("posts the campaign reply after the DM is sent", async () => {
+    const { sendCommentReply } = await import("@/lib/meta/client");
+    mockPrisma.automation.findMany.mockResolvedValue([
+      { ...mockAutomation, publicReplyEnabled: true, publicReplyMessages: ["Check your DMs!"],
+        dmClosedReplyMessages: ["Message me!"] },
+    ]);
+
+    await getProcessor()(createMockJob());
+
+    expect(sendCommentReply).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendCommentReply).mock.calls[0]).toContain("Check your DMs!");
+    expect(mockSendPrivateReply.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(sendCommentReply).mock.invocationCallOrder[0]
+    );
+  });
+
+  it("posts only the DMs-closed reply when the commenter's DMs are closed", async () => {
+    const { sendCommentReply } = await import("@/lib/meta/client");
+    mockPrisma.automation.findMany.mockResolvedValue([
+      { ...mockAutomation, publicReplyEnabled: true, publicReplyMessages: ["Check your DMs!"],
+        dmClosedReplyMessages: ["Message me!"] },
+    ]);
+    mockSendPrivateReply.mockRejectedValue(closedRefusal());
+
+    await expect(getProcessor()(createMockJob())).resolves.toBeUndefined();
+
+    expect(sendCommentReply).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(sendCommentReply).mock.calls[0]).toContain("Message me!");
+    expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "DMS_CLOSED" }) })
+    );
+  });
+
+  it("posts nothing for closed DMs when the campaign has no DMs-closed reply", async () => {
+    const { sendCommentReply } = await import("@/lib/meta/client");
+    mockPrisma.automation.findMany.mockResolvedValue([
+      { ...mockAutomation, publicReplyEnabled: true, publicReplyMessages: ["Check your DMs!"],
+        dmClosedReplyMessages: [] },
+    ]);
+    mockSendPrivateReply.mockRejectedValue(closedRefusal());
+
+    await getProcessor()(createMockJob());
+
+    expect(sendCommentReply).not.toHaveBeenCalled();
+  });
+
+  it("posts no reply when the DM fails for another reason", async () => {
+    const { sendCommentReply } = await import("@/lib/meta/client");
+    mockPrisma.automation.findMany.mockResolvedValue([
+      { ...mockAutomation, publicReplyEnabled: true, publicReplyMessages: ["Check your DMs!"],
+        dmClosedReplyMessages: ["Message me!"] },
+    ]);
+    mockSendPrivateReply.mockRejectedValue(
+      new MetaApiError(10, undefined, undefined, "This message is sent outside of allowed window.")
+    );
+
+    await expect(getProcessor()(createMockJob())).rejects.toThrow("outside of allowed window");
+
+    expect(sendCommentReply).not.toHaveBeenCalled();
+  });
 });

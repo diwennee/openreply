@@ -468,5 +468,9 @@
   "{name} Campaign Report": "Informe de la campaña {name}",
   "{type} post": "Publicación {type}",
   "”": "”",
-  "← Campaigns": "← Campañas"
+  "← Campaigns": "← Campañas",
+  "DMs closed": "MD cerrados",
+  "If their DMs are closed, reply instead": "Si tiene los MD cerrados, responde esto",
+  "I couldn't DM you. Send me a message and I'll reply! 💌": "No pude enviarte un MD. ¡Escríbeme y te respondo! 💌",
+  "Posted on the comment only when Instagram refuses the DM because their messages are closed. Leave empty to post nothing.": "Se publica en el comentario solo cuando Instagram rechaza el MD porque tiene los mensajes cerrados. Déjalo vacío para no publicar nada."
 }

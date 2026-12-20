@@ -468,5 +468,9 @@
   "{name} Campaign Report": "{name} 活動報表",
   "{type} post": "{type} 貼文",
   "”": "」",
-  "← Campaigns": "← 返回活動列表"
+  "← Campaigns": "← 返回活動列表",
+  "DMs closed": "私訊已關閉",
+  "If their DMs are closed, reply instead": "如果對方關閉私訊，改為回覆",
+  "I couldn't DM you. Send me a message and I'll reply! 💌": "無法私訊你，傳訊息給我，我會回覆你！💌",
+  "Posted on the comment only when Instagram refuses the DM because their messages are closed. Leave empty to post nothing.": "只有在 Instagram 因對方關閉私訊而拒絕私訊時，才會在留言下回覆。留空則不回覆。"
 }

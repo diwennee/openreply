@@ -38,6 +38,7 @@ const STATUS_FILTERS = [
   "SKIPPED_RATE_LIMIT",
   "SKIPPED_PLAN_LIMIT",
   "SKIPPED_DEDUP",
+  "DMS_CLOSED",
 ];
 
 export default function LogsPage() {
