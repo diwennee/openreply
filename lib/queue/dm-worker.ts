@@ -145,6 +145,19 @@ function isThreadRefusal(error: unknown): boolean {
   );
 }
 
+// The commenter's messages are closed to the account (or they limit who can
+// message them), so no DM can reach them. Instagram answers with the thread
+// refusal (when it is not an account-wide block, which the caller rules out),
+// or code 551 "This person isn't available right now".
+function isDmsClosedRefusal(error: unknown): boolean {
+  if (!(error instanceof MetaApiError)) return false;
+  return (
+    isThreadRefusal(error) ||
+    error.code === 551 ||
+    /isn['’]t available right now|not available right now/i.test(error.message)
+  );
+}
+
 const ACCOUNT_BLOCK_HOLD_MESSAGE =
   "Instagram is refusing new conversations from this account (an account-wide block, not this commenter); DM held until it lifts";
 
@@ -468,8 +481,23 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
 
     const alreadyDmd = existingLog?.status === "SENT";
     const alreadyPublicReplied = Boolean(existingLog?.publicReplySentAt);
-    const needsDm = !alreadyDmd && !existingLog?.dmDeliveryUnconfirmed &&
+    const dmsClosed = existingLog?.status === "DMS_CLOSED";
+    const needsDm = !alreadyDmd && !dmsClosed && !existingLog?.dmDeliveryUnconfirmed &&
       (existingLog?.attempts ?? 0) < MAX_COMMENT_SEND_ATTEMPTS;
+    const dmClosedPool = (automation.dmClosedReplyMessages ?? [])
+      .map((m) => m.trim())
+      .filter(Boolean);
+    // Which public reply this comment is owed, if any: the DMs-closed reply for
+    // a refused DM, the campaign's public reply otherwise.
+    // The campaign reply says "check your DMs", so it is only owed once the DM
+    // went out (or may have), or another campaign sent this comment's DM.
+    const dmReached =
+      alreadyDmd ||
+      Boolean(existingLog?.dmDeliveryUnconfirmed) ||
+      existingLog?.status === "SKIPPED_DEDUP";
+    const replyWanted = dmsClosed
+      ? dmClosedPool.length > 0
+      : automation.publicReplyEnabled && (needsDm || dmReached);
 
     // Skip only when there is genuinely nothing left to do. A comment whose DM
     // already sent but whose public reply never posted (e.g. it hit a rate
@@ -477,7 +505,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     if (existingLog?.status === "SKIPPED_PLAN_LIMIT") continue;
     if (
       !needsDm &&
-      (alreadyPublicReplied || existingLog?.publicReplyDeliveryUnconfirmed || !automation.publicReplyEnabled)
+      (alreadyPublicReplied || existingLog?.publicReplyDeliveryUnconfirmed || !replyWanted)
     ) {
       continue;
     }
@@ -557,8 +585,11 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       update: {},
     });
 
-    // Public reply leg — decoupled from the DM and posted first so a DM failure
-    // (e.g. a non-follower whose messaging is restricted) never suppresses it.
+    // Public reply leg. Each comment gets ONE public reply, chosen after the DM
+    // outcome: the campaign's public reply once the DM is sent (or skipped as a
+    // duplicate), or the DMs-closed reply when Instagram refuses the DM because
+    // the commenter's messages are closed. A DM that is held for later gets no
+    // reply yet; its reply follows when the DM resolves.
     // Idempotent across retries via publicReplySentAt.
     const replyPool =
       automation.publicReplyMessages.length > 0
@@ -566,15 +597,17 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         : automation.publicReplyMessage
           ? [automation.publicReplyMessage]
           : [];
-    if (
-      automation.publicReplyEnabled &&
-      replyPool.length > 0 &&
-      !existingLog?.publicReplySentAt &&
-      !existingLog?.publicReplyDeliveryUnconfirmed &&
-      await claimCommentDelivery(automation.id, commentId, "public")
-    ) {
+    const postPublicReply = async (pool: string[]) => {
+      if (
+        pool.length === 0 ||
+        existingLog?.publicReplySentAt ||
+        existingLog?.publicReplyDeliveryUnconfirmed ||
+        !(await claimCommentDelivery(automation.id, commentId, "public"))
+      ) {
+        return;
+      }
       try {
-        const chosen = replyPool[Math.floor(Math.random() * replyPool.length)];
+        const chosen = pool[Math.floor(Math.random() * pool.length)];
         const publicReply = renderMessageWithTracking({
           message: chosen,
           commenterName,
@@ -609,11 +642,20 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           })
           .catch(() => {});
       }
+    };
+    const postCampaignReply = () =>
+      automation.publicReplyEnabled ? postPublicReply(replyPool) : Promise.resolve();
+
+    // The DM already resolved on an earlier pass: only its reply can be owed.
+    if (!needsDm) {
+      if (!dmDeferred) {
+        if (dmsClosed) await postPublicReply(dmClosedPool);
+        else if (dmReached) await postCampaignReply();
+      }
+      continue;
     }
 
-    // DM already sent on an earlier pass; the public reply retry above was all
-    // this run needed. Don't re-send the DM.
-    if (!needsDm || dmDeferred) continue;
+    if (dmDeferred) continue;
 
     // Meta allows exactly ONE private reply per comment, ever — across every
     // campaign. When several campaigns match the same comment (duplicated
@@ -641,6 +683,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           errorMessage: `Another campaign (${privateReplyUsedBy.automation?.name ?? "unknown"}) already sent the one private reply Instagram allows for this comment`,
         },
       });
+      await postCampaignReply();
       continue;
     }
 
@@ -659,6 +702,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           errorMessage: `Monthly DM limit reached (${usage.limit})`,
         },
       });
+      await postCampaignReply();
       continue;
     }
 
@@ -887,11 +931,15 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       // retries come back during the pause and are held then. A comment
       // refused on every try is still final, so one genuinely closed thread
       // cannot keep the account paused.
+      // Without a recorded refusal an account-wide block cannot be ruled out,
+      // so such a refusal is not taken as this commenter's closed DMs.
+      let refusalRecorded = true;
       const accountBlocked =
         !delivered &&
         isThreadRefusal(sendError) &&
         (await recordThreadRefusal(instagramAccountId, commenterId).catch(
           (recordError) => {
+            refusalRecorded = false;
             console.error(
               "[DM Worker] Failed to record a thread refusal:",
               formatError(recordError)
@@ -964,6 +1012,24 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           );
         }
       }
+      if (
+        !delivered &&
+        !accountBlocked &&
+        refusalRecorded &&
+        isDmsClosedRefusal(sendError)
+      ) {
+        // Final for this comment: a retry gets the same answer.
+        await prisma.dmLog.update({
+          where: { automationId_commentId: { automationId: automation.id, commentId } },
+          data: {
+            status: "DMS_CLOSED",
+            errorMessage: formatError(sendError),
+            dmDeliveryUnconfirmed: false,
+          },
+        });
+        await postPublicReply(dmClosedPool);
+        continue;
+      }
       await prisma.dmLog.update({
         where: { automationId_commentId: { automationId: automation.id, commentId } },
         data: {
@@ -975,6 +1041,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       });
       throw sendError;
     }
+    // The DM went out: now the campaign's public reply.
+    await postCampaignReply();
   }
 }
 

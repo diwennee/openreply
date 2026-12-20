@@ -18,10 +18,18 @@ cannot reset that limit. Polling skips finished, uncertain or exhausted DM legs
 while still allowing an unfinished public reply leg to be handled independently.
 Historical Meta code 1/2/5xx failures are treated as uncertain on both paths.
 
+Each comment gets at most one public reply, posted after the DM outcome is
+known: the campaign's public reply once the DM is sent, uncertain, or already
+sent by another campaign, and nothing while the DM is held or after it fails.
+When Instagram refuses the DM because the commenter's messages are closed (a
+thread refusal that is not part of an account-wide block, or code 551), the
+log is marked `DMS_CLOSED`, the DM is not retried, and the campaign's
+DMs-closed reply is posted instead, if it has one.
+
 A text fallback requires an explicit Meta code 100 template/button rejection.
 If that fallback fails, its own outcome is preserved instead of being replaced
 by the earlier template rejection. Meta button-tap jobs also use the existing
 durable postback claim so redelivering the same tap cannot send it again.
 
 No campaign is paused by this policy. New comments continue through the normal
-flow. No schema migration is required.
+flow.

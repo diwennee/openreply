@@ -79,6 +79,7 @@ export async function reconcileComments(): Promise<void> {
       keywords: true,
       wholeWordMatch: true,
       publicReplyEnabled: true,
+      dmClosedReplyMessages: true,
       workspaceId: true,
       instagramAccount: {
         select: {
@@ -131,6 +132,7 @@ async function sweepCampaign({
     keywords: string[];
     wholeWordMatch: boolean;
     publicReplyEnabled: boolean;
+    dmClosedReplyMessages: string[];
     instagramAccount: {
       id: string;
       instagramId: string;
@@ -252,9 +254,16 @@ async function sweepCampaign({
     });
     const handledSet = new Set(logs.filter((log) => {
       const dmStopped = log.status === "SENT" || log.status === "SKIPPED_PLAN_LIMIT" ||
+        log.status === "DMS_CLOSED" ||
         log.dmDeliveryUnconfirmed || log.attempts >= MAX_COMMENT_SEND_ATTEMPTS ||
         (log.status === "FAILED" && hasLegacyUnconfirmedDelivery(log.errorMessage));
-      const replyStopped = !automation.publicReplyEnabled ||
+      // A DMs-closed comment is owed the DMs-closed reply, if the campaign has
+      // one; a comment whose DM went out the campaign's public reply.
+      const replyOwed = log.status === "DMS_CLOSED"
+        ? automation.dmClosedReplyMessages.some((m) => m.trim())
+        : automation.publicReplyEnabled &&
+          (log.status === "SENT" || log.status === "SKIPPED_DEDUP" || log.dmDeliveryUnconfirmed);
+      const replyStopped = !replyOwed ||
         log.publicReplySentAt || log.publicReplyDeliveryUnconfirmed;
       return dmStopped && replyStopped;
     }).map((log) => log.commentId));

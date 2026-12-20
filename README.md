@@ -40,7 +40,7 @@ OpenReply is built around Meta's official Instagram private replies. It does not
 ## Features
 
 - Keyword to DM. Match one or many keywords per post, whole-word or partial.
-- Optional public reply. Post a visible comment reply on top of the DM.
+- Optional public reply. Post a visible comment reply once the DM is sent. If Instagram refuses the DM because the commenter's messages are closed, a separate "DMs closed" reply can go there instead, asking them to message you, so each comment still gets one reply.
 - DM and Story reply triggers. The same keywords can also fire on an inbound DM, which covers text replies to your Stories, since Instagram delivers those as DMs. That makes `Reply LINK to this Story` work with no post involved. Turn it on per campaign, and subscribe to the `messages` webhook field if you use your own Meta app. Zernio webhook registration is automatic.
 - Tracked links. Swap a link for a tracked redirect and see clicks and CTR per campaign.
 - Two link buttons. Send up to two tappable link buttons in one DM, each a separate tracked link with its own click stats.
@@ -62,7 +62,7 @@ OpenReply is built around Meta's official Instagram private replies. It does not
 2. Your connection provider (direct Meta or Zernio) delivers the event to your OpenReply instance.
 3. OpenReply checks the text against your active campaigns.
 4. On a keyword match, it queues a job.
-5. A background worker sends the private reply, and the public reply if you enabled one.
+5. A background worker sends the private reply, then the public reply if you enabled one.
 
 The web app receives the webhook and serves the dashboard. A separate worker process does the sending, because the send has to survive rate limits and retries. Both talk to the same Postgres and Redis.
 
