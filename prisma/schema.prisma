@@ -213,6 +213,11 @@ model Automation {
   requireFollow           Boolean @default(false)
   followPromptMessage     String?
   followPromptButtonLabel String?
+  // Per-campaign follow re-check: the delays between checks after a tap that
+  // still reads "not following", and the reply sent right after that tap.
+  // Empty/null falls back to FOLLOW_RECHECK_DELAYS_MS / FOLLOW_RECHECK_ACK_MESSAGE.
+  followRecheckDelaysMs   Int[]   @default([])
+  followRecheckAckMessage String?
   followUpEnabled Boolean @default(false)
   followUpMessage String?
   // Minutes to wait after the link is delivered before sending the follow-up.
