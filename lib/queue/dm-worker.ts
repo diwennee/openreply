@@ -80,16 +80,31 @@ const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
 // Two checks rather than one long wait: measured, a follow still read `false`
 // 17 s after it happened and `true` by ~68 s. An early check catches the fast
 // ones sooner; the last still covers the slow ones.
-const FOLLOW_RECHECK_DELAYS_MS = (
+const ENV_FOLLOW_RECHECK_DELAYS_MS = (
   process.env.FOLLOW_RECHECK_DELAYS_MS ?? "20000,40000"
 )
   .split(",")
   .map(Number)
   .filter((ms) => ms > 0);
-const FOLLOW_RECHECK_TOTAL_MS = FOLLOW_RECHECK_DELAYS_MS.reduce(
-  (total, ms) => total + ms,
-  0
-);
+
+// A campaign can set its own re-check delays and reply; without them the
+// environment's apply.
+function followRecheckDelaysFor(automation: {
+  followRecheckDelaysMs?: number[] | null;
+}): number[] {
+  const own = (automation.followRecheckDelaysMs ?? []).filter((ms) => ms > 0);
+  return own.length ? own : ENV_FOLLOW_RECHECK_DELAYS_MS;
+}
+
+function followRecheckAckFor(automation: {
+  followRecheckAckMessage?: string | null;
+}): string | undefined {
+  return (
+    automation.followRecheckAckMessage?.trim() ||
+    process.env.FOLLOW_RECHECK_ACK_MESSAGE?.trim() ||
+    undefined
+  );
+}
 
 /**
  * Sends Meta answered with an error but may well have delivered anyway.
@@ -1013,7 +1028,7 @@ async function sendPostbackOnce({
 
 // Tells someone whose "I'm following" tap is being re-checked that it is being
 // looked at, so the chat does not sit silent while Instagram catches up with
-// the follow. Opt-in through FOLLOW_RECHECK_ACK_MESSAGE, and best-effort: it
+// the follow. Opt-in through the campaign or FOLLOW_RECHECK_ACK_MESSAGE, and best-effort: it
 // never holds up the re-check, which is already queued when this runs.
 async function sendFollowRecheckAck({
   context,
@@ -1021,14 +1036,17 @@ async function sendFollowRecheckAck({
   automationId,
   userId,
   operationId,
+  message,
+  totalMs,
 }: {
   context: InstagramContext;
   instagramAccountId: string;
   automationId: string;
   userId: string;
   operationId: string | null;
+  message: string | undefined;
+  totalMs: number;
 }): Promise<void> {
-  const message = process.env.FOLLOW_RECHECK_ACK_MESSAGE?.trim();
   if (!message) return;
   try {
     // One acknowledgement per re-check cycle: a burst of taps collapses into a
@@ -1037,7 +1055,7 @@ async function sendFollowRecheckAck({
       `follow_recheck_ack:${automationId}:${userId}`,
       "1",
       "PX",
-      FOLLOW_RECHECK_TOTAL_MS,
+      totalMs,
       "NX"
     );
     if (first !== "OK") return;
@@ -1180,8 +1198,9 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         // which meant one re-check done.
         const rechecksDone =
           job.data.followRecheckAttempt ?? (job.data.followRecheck ? 1 : 0);
-        if (rechecksDone < FOLLOW_RECHECK_DELAYS_MS.length) {
-          const delay = FOLLOW_RECHECK_DELAYS_MS[rechecksDone];
+        const recheckDelays = followRecheckDelaysFor(automation);
+        if (rechecksDone < recheckDelays.length) {
+          const delay = recheckDelays[rechecksDone];
           const window = Math.floor(Date.now() / delay);
           await getDMQueue().add(
             POSTBACK_JOB_NAME,
@@ -1202,6 +1221,8 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
               automationId: automation.id,
               userId,
               operationId,
+              message: followRecheckAckFor(automation),
+              totalMs: recheckDelays.reduce((total, ms) => total + ms, 0),
             });
           }
           return;

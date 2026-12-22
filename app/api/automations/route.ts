@@ -24,6 +24,16 @@ import {
 // immediately), so never cache it at the route or CDN layer.
 export const dynamic = "force-dynamic";
 
+// Re-checks after a follow-gate tap. Each delay is 5 s to 12 h and all of them
+// together stay under 23 h: the tap opens Instagram's 24 h messaging window and
+// the link has to go out inside it.
+const followRecheckDelaysSchema = z
+  .array(z.number().int().min(5_000).max(12 * 3_600_000))
+  .max(8)
+  .refine((delays) => delays.reduce((total, ms) => total + ms, 0) <= 23 * 3_600_000, {
+    message: "Re-checks must finish within 23 hours",
+  });
+
 const createAutomationSchema = z
   .object({
     name: z.string().min(1).max(100),
@@ -44,6 +54,8 @@ const createAutomationSchema = z
     requireFollow: z.boolean().optional().default(false),
     followPromptMessage: z.string().max(1000).optional().nullable(),
     followPromptButtonLabel: z.string().max(20).optional().nullable(),
+    followRecheckDelaysMs: followRecheckDelaysSchema.optional().default([]),
+    followRecheckAckMessage: z.string().max(1000).optional().nullable(),
     followUpEnabled: z.boolean().optional().default(false),
     followUpMessage: z.string().max(1000).optional().nullable(),
     // Minutes to wait before the follow-up. Capped at 24h so it stays inside
@@ -108,6 +120,8 @@ const updateAutomationSchema = z.object({
   requireFollow: z.boolean().optional(),
   followPromptMessage: z.string().max(1000).optional().nullable(),
   followPromptButtonLabel: z.string().max(20).optional().nullable(),
+  followRecheckDelaysMs: followRecheckDelaysSchema.optional(),
+  followRecheckAckMessage: z.string().max(1000).optional().nullable(),
   followUpEnabled: z.boolean().optional(),
   followUpMessage: z.string().max(1000).optional().nullable(),
   followUpDelayMinutes: z.number().int().min(0).max(1440).optional(),
@@ -400,6 +414,12 @@ export async function POST(request: NextRequest) {
       followPromptButtonLabel: parsed.data.requireFollow
         ? parsed.data.followPromptButtonLabel || null
         : null,
+      followRecheckDelaysMs: parsed.data.requireFollow
+        ? parsed.data.followRecheckDelaysMs
+        : [],
+      followRecheckAckMessage: parsed.data.requireFollow
+        ? parsed.data.followRecheckAckMessage || null
+        : null,
       followUpEnabled: parsed.data.followUpEnabled,
       followUpMessage: parsed.data.followUpEnabled
         ? parsed.data.followUpMessage || null
@@ -519,6 +539,8 @@ export async function PATCH(request: NextRequest) {
   if (automationData.requireFollow === false) {
     automationData.followPromptMessage = null;
     automationData.followPromptButtonLabel = null;
+    automationData.followRecheckDelaysMs = [];
+    automationData.followRecheckAckMessage = null;
   }
   if (automationData.followUpEnabled === false) {
     automationData.followUpMessage = null;

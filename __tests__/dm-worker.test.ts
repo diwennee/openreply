@@ -1947,6 +1947,43 @@ describe("DM Worker — follow-gate re-check", () => {
     expect(mockSendDirectMessageWithButton).not.toHaveBeenCalled();
   });
 
+  it("uses the campaign's own re-check delays when it has them", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...gated,
+      followRecheckDelaysMs: [60_000, 1_800_000],
+    });
+    mockGetUserFollowStatus.mockResolvedValue(false);
+    const tap = {
+      instagramAccountId: "ig_456",
+      userId: "commenter_999",
+      payload: "followcheck:auto_789",
+    };
+
+    await getProcessor()(createMockPostbackJob(tap));
+    expect(mockQueueAdd).toHaveBeenLastCalledWith(
+      "process-postback",
+      expect.objectContaining({ followRecheckAttempt: 1 }),
+      expect.objectContaining({ delay: 60_000 })
+    );
+
+    await getProcessor()(
+      createMockPostbackJob({ ...tap, followRecheck: true, followRecheckAttempt: 1 })
+    );
+    expect(mockQueueAdd).toHaveBeenLastCalledWith(
+      "process-postback",
+      expect.objectContaining({ followRecheckAttempt: 2 }),
+      expect.objectContaining({ delay: 1_800_000 })
+    );
+
+    // Two delays, two re-checks: the third pass gives up and prompts again.
+    mockQueueAdd.mockClear();
+    await getProcessor()(
+      createMockPostbackJob({ ...tap, followRecheck: true, followRecheckAttempt: 2 })
+    );
+    expect(mockQueueAdd).not.toHaveBeenCalled();
+    expect(mockSendDirectMessageWithButton).toHaveBeenCalledTimes(1);
+  });
+
   it("treats a re-check queued before counting existed as the first one done", async () => {
     mockPrisma.automation.findFirst.mockResolvedValue(gated);
     mockGetUserFollowStatus.mockResolvedValue(false);
@@ -2060,6 +2097,37 @@ describe("DM Worker — follow re-check acknowledgement", () => {
       expect.objectContaining({ followRecheckAttempt: 1 }),
       expect.anything()
     );
+  });
+
+  it("prefers the campaign's own acknowledgement to the environment's", async () => {
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...gated,
+      followRecheckAckMessage: "Tô conferindo aqui",
+      followRecheckDelaysMs: [60_000],
+    });
+
+    await getProcessor()(createMockPostbackJob(tap));
+
+    expect(mockSendDirectMessage).toHaveBeenCalledWith(
+      META_AUTH,
+      "ig_456",
+      "commenter_999",
+      "Tô conferindo aqui"
+    );
+    // The dedupe key lives as long as the campaign's own re-checks.
+    expect(mockRedisSet).toHaveBeenCalledWith(expect.any(String), "1", "PX", 60_000, "NX");
+  });
+
+  it("acknowledges with the campaign's message even with none in the environment", async () => {
+    delete process.env.FOLLOW_RECHECK_ACK_MESSAGE;
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...gated,
+      followRecheckAckMessage: "Tô conferindo aqui",
+    });
+
+    await getProcessor()(createMockPostbackJob(tap));
+
+    expect(mockSendDirectMessage).toHaveBeenCalledTimes(1);
   });
 
   it("sends nothing extra when no acknowledgement message is configured", async () => {
