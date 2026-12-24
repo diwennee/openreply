@@ -152,15 +152,23 @@ import { MetaApiError, RateLimitError } from "@/lib/meta/client";
 import { createDMWorker } from "../lib/queue/dm-worker";
 import { getRedisConnection } from "@/lib/queue/client";
 import { hashRecipientId } from "@/lib/tracking/server";
+import { classifySendError } from "@/lib/instagram/delivery-errors";
 import { zernioRequest } from "@/lib/zernio/client";
 
-it("records the safe HTTP context of a Zernio worker failure", async () => {
+it.each([
+  { status: 429, accountConnectionId: undefined, workspaceId: "workspace_123" },
+  { status: 302, accountConnectionId: "removed-connection", workspaceId: null },
+])("records safe, correctly scoped HTTP context for Zernio $status", async ({
+  status,
+  accountConnectionId,
+  workspaceId,
+}) => {
   const worker = createDMWorker();
   const onFailed = vi.mocked(worker.on).mock.calls.find(([name]) => name === "failed")?.[1];
   expect(onFailed).toBeDefined();
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
     new Response("discarded response body", {
-      status: 429,
+      status,
       headers: { "Retry-After": "60" },
     })
   ));
@@ -171,21 +179,31 @@ it("records the safe HTTP context of a Zernio worker failure", async () => {
       path: "/inbox/comments/post-1/comment-1/private-reply?accountId=fixture",
     }).catch((cause: unknown) => cause);
 
-    Reflect.apply(onFailed!, worker, [{ ...createMockJob(), attemptsMade: 2 }, error]);
+    mockPrisma.instagramAccount.findUnique.mockImplementationOnce(async ({ where }) =>
+      where.id === "removed-connection" ? null : { workspaceId: "workspace_123" }
+    );
+    Reflect.apply(onFailed!, worker, [
+      {
+        ...createMockJob(),
+        data: { ...mockJobData, accountConnectionId },
+        attemptsMade: 2,
+      },
+      classifySendError(error),
+    ]);
 
     await vi.waitFor(() => {
       expect(mockPrisma.operationalEvent.create).toHaveBeenCalledWith({
         data: {
-          workspaceId: "workspace_123",
+          workspaceId,
           source: "WORKER",
           level: "ERROR",
-          message: "DM worker job job_001 failed: Zernio request failed (HTTP 429)",
+          message: expect.stringContaining("DM worker job job_001 failed: "),
           payload: {
             jobId: "job_001",
             attemptsMade: 2,
             instagramAccountId: mockJobData.instagramAccountId,
             commentId: mockJobData.commentId,
-            zernio: { status: 429, operation: "Send private reply", retryAfterSeconds: 60 },
+            zernio: { status, operation: "Send private reply", retryAfterSeconds: 60 },
           },
         },
       });

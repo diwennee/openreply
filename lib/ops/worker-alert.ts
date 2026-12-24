@@ -1,29 +1,9 @@
 import { z } from "zod";
 
-const zernioOperations = [
-  "Send direct message",
-  "Send private reply",
-  "Reply to comment",
-  "Read comments",
-  "Check follower status",
-  "Read posts",
-  "Read accounts",
-  "Read conversations",
-  "Read conversation messages",
-  "Read analytics",
-  "Read follower history",
-  "Read profiles",
-  "Read webhook settings",
-  "Update webhook settings",
-] as const;
-
-const zernioHttpFailureSchema = z.object({
-  status: z.number().int().min(300).max(599),
-  operation: z.enum(zernioOperations).nullable(),
-  retryAfterSeconds: z.number().int().nonnegative().nullable(),
-});
-
-export type ZernioHttpFailure = z.infer<typeof zernioHttpFailureSchema>;
+import {
+  zernioHttpFailureSchema,
+  type ZernioHttpFailure,
+} from "@/lib/zernio/http-failure";
 
 export interface WorkerAlert {
   id: string;
@@ -54,16 +34,23 @@ export function serializeWorkerAlert(event: {
   payload: unknown;
 }): WorkerAlert {
   const payload = workerEventPayloadSchema.safeParse(event.payload).data;
+  const message = event.message.replace(/^DM worker job .*? failed: /, "");
+  const legacyStatus = Number(message.match(/^Zernio request failed \(HTTP ([345]\d\d)\)$/)?.[1]);
+  // The client also used 502 for network failures and unreadable responses.
+  const legacyZernio =
+    Number.isInteger(legacyStatus) && legacyStatus !== 502
+      ? { status: legacyStatus, operation: null, retryAfterSeconds: null }
+      : null;
 
   return {
     id: event.id,
     level: "error",
-    message: event.message.replace(/^DM worker job .*? failed: /, ""),
+    message,
     jobId: payload?.jobId ?? null,
     instagramAccountId: payload?.instagramAccountId ?? null,
     commentId: payload?.commentId ?? null,
     attemptsMade: payload?.attemptsMade ?? null,
     createdAt: event.createdAt.toISOString(),
-    zernio: payload?.zernio ?? null,
+    zernio: payload?.zernio ?? legacyZernio,
   };
 }

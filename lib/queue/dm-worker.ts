@@ -1775,11 +1775,16 @@ async function recordWorkerFailure(
 ) {
   try {
     const instagramAccountId = job?.data.instagramAccountId;
+    const accountConnectionId = job?.data.accountConnectionId;
     const commentId =
       job && "commentId" in job.data ? job.data.commentId : null;
     const account = instagramAccountId
       ? await prisma.instagramAccount.findUnique({
-          where: { instagramId: instagramAccountId },
+          // A replacement connection may belong to a different workspace.
+          where: {
+            instagramId: instagramAccountId,
+            ...(accountConnectionId ? { id: accountConnectionId } : {}),
+          },
           select: { workspaceId: true },
         })
       : null;

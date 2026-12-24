@@ -3,7 +3,10 @@ import {
   RateLimitError,
   TokenExpiredError,
 } from "@/lib/meta/client";
-import type { ZernioHttpFailure } from "@/lib/ops/worker-alert";
+import {
+  describeZernioHttpFailure,
+  type ZernioHttpFailure,
+} from "@/lib/zernio/http-failure";
 
 const httpFailures = new WeakMap<Error, ZernioHttpFailure>();
 
@@ -18,40 +21,6 @@ export function preserveZernioHttpFailure<T extends Error>(
   const failure = getZernioHttpFailure(originalError);
   if (failure) httpFailures.set(error, failure);
   return error;
-}
-
-const operations: ReadonlyArray<[
-  RegExp,
-  NonNullable<ZernioHttpFailure["operation"]>,
-]> = [
-  [/^POST \/inbox\/conversations\/[^/]+\/messages$/, "Send direct message"],
-  [/^POST \/inbox\/comments\/[^/]+\/[^/]+\/private-reply$/, "Send private reply"],
-  [/^POST \/inbox\/comments\/[^/]+$/, "Reply to comment"],
-  [/^GET \/inbox\/comments\/[^/]+$/, "Read comments"],
-  [/^GET \/accounts\/[^/]+\/follow-status\/[^/]+$/, "Check follower status"],
-  [/^GET \/accounts\/[^/]+\/posts$/, "Read posts"],
-  [/^GET \/accounts$/, "Read accounts"],
-  [/^GET \/inbox\/conversations$/, "Read conversations"],
-  [/^GET \/inbox\/conversations\/[^/]+\/messages$/, "Read conversation messages"],
-  [/^GET \/analytics$/, "Read analytics"],
-  [/^GET \/analytics\/instagram\/follower-history$/, "Read follower history"],
-  [/^GET \/profiles$/, "Read profiles"],
-  [/^GET \/webhooks\/settings$/, "Read webhook settings"],
-  [/^(POST|PUT) \/webhooks\/settings$/, "Update webhook settings"],
-];
-
-function parseRetryAfter(header: string | null): number | null {
-  const value = header?.trim();
-  if (!value) return null;
-  if (/^\d+$/.test(value)) {
-    const seconds = Number(value);
-    return Number.isSafeInteger(seconds) ? seconds : null;
-  }
-  if (!/^[A-Za-z]{3}.*\d{2}:\d{2}:\d{2}/.test(value)) return null;
-  const date = Date.parse(value);
-  return Number.isFinite(date)
-    ? Math.max(0, Math.ceil((date - Date.now()) / 1000))
-    : null;
 }
 
 export class ZernioApiError extends MetaApiError {
@@ -116,12 +85,7 @@ export async function zernioRequest<T>({
       error = new ZernioApiError(response.status);
     }
 
-    const request = `${method} ${path.split("?", 1)[0]}`;
-    httpFailures.set(error, {
-      status: response.status,
-      operation: operations.find(([pattern]) => pattern.test(request))?.[1] ?? null,
-      retryAfterSeconds: parseRetryAfter(response.headers.get("Retry-After")),
-    });
+    httpFailures.set(error, describeZernioHttpFailure(response, method, path));
     throw error;
   }
   if (response.status === 204) return undefined as T;

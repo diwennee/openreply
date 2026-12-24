@@ -45,6 +45,20 @@ const events = [
     },
   },
   { id: "old", workspaceId: "ours", message, createdAt, payload: { jobId: "job-1" } },
+  {
+    id: "partial",
+    workspaceId: "ours",
+    message: "DM worker job job-2 failed: Message delivery is unconfirmed.",
+    createdAt,
+    payload: { zernio: { status: 503, operation: "Unknown operation" } },
+  },
+  {
+    id: "network",
+    workspaceId: "ours",
+    message: "DM worker job job-3 failed: Zernio request failed (HTTP 502)",
+    createdAt,
+    payload: null,
+  },
   { id: "other", workspaceId: "theirs", message, createdAt, payload: null },
   { id: "unassigned", workspaceId: null, message, createdAt, payload: null },
 ];
@@ -86,8 +100,13 @@ it("serves new and legacy alerts only for the authorized workspace", async () =>
       commentId: null,
       instagramAccountId: null,
       attemptsMade: null,
-      zernio: null,
+      zernio: { status: 429, operation: null, retryAfterSeconds: null },
     },
+    expect.objectContaining({
+      id: "partial",
+      zernio: { status: 503, operation: null, retryAfterSeconds: null },
+    }),
+    expect.objectContaining({ id: "network", zernio: null }),
   ]);
   expect(findOperationalEvents).toHaveBeenCalledWith(expect.objectContaining({
     where: {

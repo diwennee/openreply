@@ -90,10 +90,7 @@ function WorkerAlerts({ alerts }: { alerts: WorkerAlert[] }) {
     setSelected(null);
   }
 
-  const legacyStatus = selected?.message.match(
-    /^Zernio request failed \(HTTP ([345]\d\d)\)$/
-  )?.[1];
-  const httpStatus = selected?.zernio?.status ?? (legacyStatus ? Number(legacyStatus) : null);
+  const httpStatus = selected?.zernio?.status ?? null;
   const rateLimited = httpStatus === 429;
   const retryDelay = selected?.zernio?.retryAfterSeconds;
   const fields = selected
@@ -104,18 +101,14 @@ function WorkerAlerts({ alerts }: { alerts: WorkerAlert[] }) {
         [t("Comment ID"), selected.commentId],
         [t("Job ID"), selected.jobId],
         [t("Attempt"), selected.attemptsMade],
-        ...(httpStatus === null
-          ? []
-          : [
-              [t("HTTP status"), httpStatus],
-              [t("Operation"), selected.zernio?.operation ? t(selected.zernio.operation) : null],
-              [
-                t("Provider retry delay"),
-                retryDelay == null
-                  ? null
-                  : new Intl.NumberFormat(locale, { style: "unit", unit: "second" }).format(retryDelay),
-              ],
-            ]),
+        [t("HTTP status"), httpStatus],
+        [t("Operation"), selected.zernio?.operation ? t(selected.zernio.operation) : null],
+        [
+          t("Provider retry delay"),
+          retryDelay == null
+            ? null
+            : new Intl.NumberFormat(locale, { style: "unit", unit: "second" }).format(retryDelay),
+        ],
       ]
     : [];
 
