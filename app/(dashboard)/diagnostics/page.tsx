@@ -1,7 +1,8 @@
 "use client";
 
 import { useI18n } from "@/lib/i18n/provider";
-import { useEffect, useState } from "react";
+import type { WorkerAlert } from "@/lib/ops/worker-alert";
+import { useEffect, useRef, useState } from "react";
 import StatusBadge from "@/components/status-badge";
 
 interface DiagnosticsData {
@@ -16,13 +17,7 @@ interface DiagnosticsData {
       startedAt?: string;
     } | null;
   };
-  workerAlerts: Array<{
-    level: string;
-    message: string;
-    jobId?: string;
-    commentId?: string;
-    createdAt: string;
-  }>;
+  workerAlerts: WorkerAlert[];
   webhookFailures: Array<{
     id: string;
     object: string | null;
@@ -73,6 +68,133 @@ function Section({
       <h2 className="text-base font-semibold text-foreground">{title}</h2>
       <div className="mt-4">{children}</div>
     </section>
+  );
+}
+
+function WorkerAlerts({ alerts }: { alerts: WorkerAlert[] }) {
+  const { t, locale } = useI18n();
+  const [selected, setSelected] = useState<WorkerAlert | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (selected && dialog.current && !dialog.current.open) {
+      dialog.current.showModal();
+    }
+  }, [selected]);
+
+  function closeAlert() {
+    dialog.current?.close();
+    opener.current?.focus();
+    opener.current = null;
+    setSelected(null);
+  }
+
+  const legacyStatus = selected?.message.match(
+    /^Zernio request failed \(HTTP ([345]\d\d)\)$/
+  )?.[1];
+  const httpStatus = selected?.zernio?.status ?? (legacyStatus ? Number(legacyStatus) : null);
+  const rateLimited = httpStatus === 429;
+  const retryDelay = selected?.zernio?.retryAfterSeconds;
+  const fields = selected
+    ? [
+        [t("Occurred at"), formatDate(selected.createdAt, locale)],
+        [t("Severity"), t(selected.level === "warning" ? "Warning" : "Error")],
+        [t("Instagram account ID"), selected.instagramAccountId],
+        [t("Comment ID"), selected.commentId],
+        [t("Job ID"), selected.jobId],
+        [t("Attempt"), selected.attemptsMade],
+        ...(httpStatus === null
+          ? []
+          : [
+              [t("HTTP status"), httpStatus],
+              [t("Operation"), selected.zernio?.operation ? t(selected.zernio.operation) : null],
+              [
+                t("Provider retry delay"),
+                retryDelay == null
+                  ? null
+                  : new Intl.NumberFormat(locale, { style: "unit", unit: "second" }).format(retryDelay),
+              ],
+            ]),
+      ]
+    : [];
+
+  return (
+    <Section title={t("Recent Worker Alerts")}>
+      {alerts.length ? (
+        <div className="space-y-3">
+          {alerts.map((alert) => (
+            <div key={alert.id} className="rounded border border-border bg-surface/50 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                <p id={`worker-alert-${alert.id}`} className="min-w-0 flex-1 wrap-break-word text-sm font-semibold text-foreground">
+                  {alert.message}
+                </p>
+                <span className="shrink-0 rounded-full bg-error/10 px-2 py-1 text-xs font-semibold text-error">
+                  {t(alert.level === "warning" ? "Warning" : "Error")}
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                <p className="text-xs text-muted">
+                  {formatDate(alert.createdAt, locale)}
+                  {alert.commentId ? ` · ${alert.commentId}` : ""}
+                </p>
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-describedby={`worker-alert-${alert.id}`}
+                  className="min-h-8 rounded px-1 text-xs font-semibold text-foreground underline underline-offset-4 hover:text-accent-hover"
+                  onClick={(event) => {
+                    opener.current = event.currentTarget;
+                    setSelected(alert);
+                  }}
+                >
+                  {t("Learn more")}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <EmptyState label={t("No worker alerts recorded.")} />
+      )}
+
+      <dialog
+        ref={dialog}
+        aria-labelledby="worker-alert-title"
+        aria-describedby="worker-alert-description"
+        onCancel={(event) => {
+          event.preventDefault();
+          closeAlert();
+        }}
+        className="inset-0 m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto rounded border border-border bg-background p-5 text-foreground shadow-lg backdrop:bg-black/50 sm:p-6"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <h3 id="worker-alert-title" className="text-lg font-semibold">
+            {t(rateLimited ? "Zernio rate limit" : "Worker alert details")}
+          </h3>
+          <button
+            type="button"
+            onClick={closeAlert}
+            className="shrink-0 rounded border border-border px-3 py-1.5 text-sm font-semibold hover:bg-surface"
+          >
+            {t("Close")}
+          </button>
+        </div>
+        <p id="worker-alert-description" className="mt-2 wrap-break-word text-sm text-muted">
+          {rateLimited
+            ? t("Zernio rejected the request because a request limit was reached.")
+            : selected?.message}
+        </p>
+        <dl className="mt-4 divide-y divide-border border-y border-border text-sm">
+          {fields.map(([name, value]) => (
+            <div key={name} className="grid gap-1 py-2 sm:grid-cols-2 sm:gap-4">
+              <dt className="font-medium">{name}</dt>
+              <dd className="min-w-0 wrap-break-word text-muted">{value ?? t("Not recorded")}</dd>
+            </div>
+          ))}
+        </dl>
+      </dialog>
+    </Section>
   );
 }
 
@@ -170,33 +292,7 @@ export default function DiagnosticsPage() {
         ))}
       </div>
 
-      <Section title={t("Recent Worker Alerts")}>
-        {data?.workerAlerts.length ? (
-          <div className="space-y-3">
-            {data.workerAlerts.map((alert) => (
-              <div
-                key={`${alert.createdAt}-${alert.jobId ?? alert.message}`}
-                className="rounded border border-border bg-surface/50 p-4"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
-                  <p className="min-w-0 flex-1 break-words text-sm font-semibold text-foreground">
-                    {alert.message}
-                  </p>
-                  <span className="shrink-0 rounded-full bg-error/10 px-2 py-1 text-xs font-semibold text-error">
-                    {alert.level}
-                  </span>
-                </div>
-                <p className="mt-2 text-xs text-muted">
-                  {formatDate(alert.createdAt, locale)}
-                  {alert.commentId ? ` · ${alert.commentId}` : ""}
-                </p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <EmptyState label={t("No worker alerts recorded.")} />
-        )}
-      </Section>
+      <WorkerAlerts alerts={data?.workerAlerts ?? []} />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title={t("Campaign DM Failures And Skips")}>

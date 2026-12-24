@@ -16,7 +16,7 @@ import {
   getUserMedia,
   sendPrivateReply,
 } from "@/lib/instagram/provider";
-import { zernioRequest } from "@/lib/zernio/client";
+import { getZernioHttpFailure, zernioRequest } from "@/lib/zernio/client";
 import { RateLimitError, TokenExpiredError } from "@/lib/meta/client";
 import { prisma } from "@/lib/db/client";
 const context = {
@@ -231,6 +231,34 @@ describe("Instagram provider boundary", () => {
       expect(fetchMock.mock.calls[0][1].cache).toBe("no-store");
     }
   );
+
+  it.each([
+    [null, null],
+    ["invalid retry delay", null],
+    ["Thu, 24 Dec 2026 10:01:00 GMT", 60],
+  ])("normalizes Retry-After %s", async (retryAfter, expected) => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-24T10:00:00Z"));
+    try {
+      fetchMock.mockResolvedValueOnce(new Response("private upstream detail", {
+        status: 429,
+        headers: retryAfter === null ? {} : { "Retry-After": retryAfter },
+      }));
+      const error = await zernioRequest({
+        apiKey: "fixture",
+        path: "/accounts?profileId=fixture",
+      }).catch((cause: unknown) => cause);
+
+      expect(error).toBeInstanceOf(RateLimitError);
+      expect(error).toHaveProperty("message", "Zernio request failed (HTTP 429)");
+      expect(getZernioHttpFailure(error)).toEqual({
+        status: 429,
+        operation: "Read accounts",
+        retryAfterSeconds: expected,
+      });
+    } finally {
+      now.mockRestore();
+    }
+  });
 });
 
 it("uses only selected-account synced insights and never default zeros", async () => {

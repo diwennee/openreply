@@ -121,10 +121,6 @@ vi.mock("@/lib/billing/usage", () => ({
   releaseWorkspaceDMReservation: mockReleaseWorkspaceDMReservation,
 }));
 
-vi.mock("@/lib/ops/worker-health", () => ({
-  recordWorkerAlert: vi.fn(),
-}));
-
 vi.mock("@/lib/queue/client", () => ({
   getDMQueue: () => ({
     add: mockQueueAdd,
@@ -156,6 +152,48 @@ import { MetaApiError, RateLimitError } from "@/lib/meta/client";
 import { createDMWorker } from "../lib/queue/dm-worker";
 import { getRedisConnection } from "@/lib/queue/client";
 import { hashRecipientId } from "@/lib/tracking/server";
+import { zernioRequest } from "@/lib/zernio/client";
+
+it("records the safe HTTP context of a Zernio worker failure", async () => {
+  const worker = createDMWorker();
+  const onFailed = vi.mocked(worker.on).mock.calls.find(([name]) => name === "failed")?.[1];
+  expect(onFailed).toBeDefined();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+    new Response("discarded response body", {
+      status: 429,
+      headers: { "Retry-After": "60" },
+    })
+  ));
+  try {
+    const error = await zernioRequest({
+      apiKey: "fixture",
+      method: "POST",
+      path: "/inbox/comments/post-1/comment-1/private-reply?accountId=fixture",
+    }).catch((cause: unknown) => cause);
+
+    Reflect.apply(onFailed!, worker, [{ ...createMockJob(), attemptsMade: 2 }, error]);
+
+    await vi.waitFor(() => {
+      expect(mockPrisma.operationalEvent.create).toHaveBeenCalledWith({
+        data: {
+          workspaceId: "workspace_123",
+          source: "WORKER",
+          level: "ERROR",
+          message: "DM worker job job_001 failed: Zernio request failed (HTTP 429)",
+          payload: {
+            jobId: "job_001",
+            attemptsMade: 2,
+            instagramAccountId: mockJobData.instagramAccountId,
+            commentId: mockJobData.commentId,
+            zernio: { status: 429, operation: "Send private reply", retryAfterSeconds: 60 },
+          },
+        },
+      });
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 const usagePeriodStart = new Date("2026-05-01T00:00:00.000Z");
 

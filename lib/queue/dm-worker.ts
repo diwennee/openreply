@@ -55,7 +55,7 @@ import {
   releaseWorkspaceDMReservation,
   reserveWorkspaceDMSend,
 } from "@/lib/billing/usage";
-import { recordWorkerAlert } from "@/lib/ops/worker-health";
+import { WORKER_JOB_MESSAGE_PREFIX } from "@/lib/ops/worker-alert";
 import {
   buildTrackedUrl,
   renderMessageWithTracking,
@@ -64,7 +64,11 @@ import {
 import { TRACKED_LINK_ORDER } from "@/lib/tracking/link-order";
 import { hashRecipientId } from "@/lib/tracking/server";
 
-import { ZernioApiError } from "@/lib/zernio/client";
+import {
+  getZernioHttpFailure,
+  preserveZernioHttpFailure,
+  ZernioApiError,
+} from "@/lib/zernio/client";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
 
@@ -1755,8 +1759,12 @@ async function processJob(job: Job<DmQueueJob>): Promise<void> {
     // formatError() takes unknown; isDeliveryUnconfirmed() is a type guard on
     // Error subclasses, but keep using formatError() for a consistent message
     // format across every UnrecoverableError thrown from this worker.
-    if (isDeliveryUnconfirmed(error))
-      throw new UnrecoverableError(formatError(error));
+    if (isDeliveryUnconfirmed(error)) {
+      throw preserveZernioHttpFailure(
+        new UnrecoverableError(formatError(error)),
+        error
+      );
+    }
     throw error;
   }
 }
@@ -1775,28 +1783,22 @@ async function recordWorkerFailure(
           select: { workspaceId: true },
         })
       : null;
+    const zernio = getZernioHttpFailure(error);
 
     await prisma.operationalEvent.create({
       data: {
         workspaceId: account?.workspaceId ?? null,
         source: "WORKER",
         level: "ERROR",
-        message: `DM worker job ${job?.id ?? "unknown"} failed: ${error.message}`,
+        message: `${WORKER_JOB_MESSAGE_PREFIX}${job?.id ?? "unknown"} failed: ${error.message}`,
         payload: {
           jobId: job?.id ?? null,
           attemptsMade: job?.attemptsMade ?? null,
           instagramAccountId: instagramAccountId ?? null,
           commentId,
+          ...(zernio ? { zernio } : {}),
         },
       },
-    });
-
-    await recordWorkerAlert({
-      level: "error",
-      message: error.message,
-      jobId: job?.id,
-      instagramAccountId,
-      commentId: commentId ?? undefined,
     });
   } catch (recordError) {
     console.error(

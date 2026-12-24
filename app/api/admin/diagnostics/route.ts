@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
 import { getDMQueue } from "@/lib/queue/client";
-import { getWorkerAlerts, getWorkerHealth } from "@/lib/ops/worker-health";
+import { getWorkerHealth } from "@/lib/ops/worker-health";
+import {
+  serializeWorkerAlert,
+  WORKER_JOB_MESSAGE_PREFIX,
+} from "@/lib/ops/worker-alert";
 
 export const runtime = "nodejs";
 
@@ -18,7 +22,7 @@ export async function GET() {
   const [
     queueCounts,
     workerHealth,
-    workerAlerts,
+    workerEvents,
     webhookFailures,
     dmFailures,
     tokenRefreshFailures,
@@ -26,7 +30,22 @@ export async function GET() {
   ] = await Promise.all([
     getDMQueue().getJobCounts("waiting", "active", "delayed", "failed"),
     getWorkerHealth(),
-    getWorkerAlerts(10),
+    prisma.operationalEvent.findMany({
+      where: {
+        workspaceId,
+        source: "WORKER",
+        level: "ERROR",
+        message: { startsWith: WORKER_JOB_MESSAGE_PREFIX },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 10,
+      select: {
+        id: true,
+        message: true,
+        createdAt: true,
+        payload: true,
+      },
+    }),
     prisma.webhookEvent.findMany({
       where: { workspaceId, status: "FAILED" },
       orderBy: { createdAt: "desc" },
@@ -76,7 +95,7 @@ export async function GET() {
     }),
     prisma.operationalEvent.findMany({
       where: {
-        OR: [{ workspaceId }, { workspaceId: null }],
+        OR: [{ workspaceId }, { workspaceId: null, source: { not: "WORKER" } }],
       },
       orderBy: { createdAt: "desc" },
       take: 20,
@@ -96,7 +115,7 @@ export async function GET() {
     data: {
       queueCounts,
       workerHealth,
-      workerAlerts,
+      workerAlerts: workerEvents.map(serializeWorkerAlert),
       webhookFailures,
       dmFailures,
       tokenRefreshFailures,
