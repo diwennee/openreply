@@ -3,6 +3,25 @@ import {
   RateLimitError,
   TokenExpiredError,
 } from "@/lib/meta/client";
+import {
+  describeZernioHttpFailure,
+  type ZernioHttpFailure,
+} from "@/lib/zernio/http-failure";
+
+const httpFailures = new WeakMap<Error, ZernioHttpFailure>();
+
+export function getZernioHttpFailure(error: unknown) {
+  return error instanceof Error ? httpFailures.get(error) : undefined;
+}
+
+export function preserveZernioHttpFailure<T extends Error>(
+  error: T,
+  originalError: unknown
+): T {
+  const failure = getZernioHttpFailure(originalError);
+  if (failure) httpFailures.set(error, failure);
+  return error;
+}
 
 export class ZernioApiError extends MetaApiError {
   constructor(status: number) {
@@ -17,11 +36,12 @@ export class ZernioApiError extends MetaApiError {
 }
 
 export class ZernioDeliveryUnconfirmedError extends ZernioApiError {
-  constructor() {
+  constructor(originalError?: ZernioApiError) {
     super(502);
     this.name = "ZernioDeliveryUnconfirmedError";
     this.message =
       "Message delivery is unconfirmed. Inspect the Instagram inbox before retrying.";
+    preserveZernioHttpFailure(this, originalError);
   }
 }
 
@@ -53,13 +73,20 @@ export async function zernioRequest<T>({
   }).catch(() => {
     throw new ZernioApiError(502);
   });
-  // Responses can contain platform credentials. Only the HTTP classification is
-  // safe to persist in job errors or return to the browser.
+  // Error bodies can contain platform credentials. Keep only normalized metadata.
   if (!response.ok) {
     const message = `Zernio request failed (HTTP ${response.status})`;
-    if (response.status === 429) throw new RateLimitError(message);
-    if (response.status === 401) throw new TokenExpiredError(message);
-    throw new ZernioApiError(response.status);
+    let error: MetaApiError;
+    if (response.status === 429) {
+      error = new RateLimitError(message);
+    } else if (response.status === 401) {
+      error = new TokenExpiredError(message);
+    } else {
+      error = new ZernioApiError(response.status);
+    }
+
+    httpFailures.set(error, describeZernioHttpFailure(response, method, path));
+    throw error;
   }
   if (response.status === 204) return undefined as T;
   return response.json().catch(() => {

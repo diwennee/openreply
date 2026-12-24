@@ -4,6 +4,7 @@ import {
   TokenExpiredError,
 } from "@/lib/meta/client";
 import {
+  preserveZernioHttpFailure,
   ZernioApiError,
   ZernioDeliveryUnconfirmedError,
 } from "@/lib/zernio/client";
@@ -16,6 +17,7 @@ export class DeliveryUnconfirmedError extends Error {
       `Message delivery is unconfirmed; automatic retries stopped. Inspect the Instagram inbox before retrying. ${detail}`,
     );
     this.name = "DeliveryUnconfirmedError";
+    preserveZernioHttpFailure(this, error);
   }
 }
 
