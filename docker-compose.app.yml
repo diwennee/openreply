@@ -1,0 +1,6 @@
+# Publish the web port for direct access from the Docker host.
+# Apply this file on top of docker-compose.yml for standalone deployments.
+services:
+  web:
+    ports:
+      - "3000:3000"

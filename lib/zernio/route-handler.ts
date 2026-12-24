@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { Prisma } from '@/app/generated/prisma/client';
 import { MetaApiError } from '@/lib/meta/client';
-import { getBaseUrl } from '@/lib/env';
 import { canManageWorkspace, getCurrentWorkspaceContext, type WorkspaceContext } from '@/lib/workspace-access';
 
 export class ConnectionError extends Error {
@@ -17,9 +16,10 @@ export function withZernioManagement(handler: (context: WorkspaceContext, reques
       if (!canManageWorkspace(context.role)) throw new ConnectionError('Only workspace owners and admins can manage the Zernio connection.', 403);
       if (request.method !== 'GET') {
         const origin = request.headers.get('origin');
-        // The request URL can use the internal host behind a reverse proxy.
-        // Compare against the configured public URL, not forwarded headers.
-        if (origin && origin !== new URL(getBaseUrl()).origin) throw new ConnectionError('Invalid request origin.', 403);
+        // Use the configured public URL behind a reverse proxy.
+        if (origin && origin !== new URL(process.env.NEXTAUTH_URL || request.url).origin) {
+          throw new ConnectionError('Invalid request origin.', 403);
+        }
       }
       return await handler(context, request);
     } catch (error) {
