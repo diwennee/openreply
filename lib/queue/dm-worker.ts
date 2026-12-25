@@ -67,6 +67,11 @@ import { ZernioApiError } from "@/lib/zernio/client";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
 
+// How long to wait before each new try of a follow prompt the provider refused.
+// The person has just tapped a button and is looking at the chat, so these are
+// seconds, not the minutes a failed job waits.
+const FOLLOW_PROMPT_RETRY_DELAYS_MS = [2_000, 5_000, 10_000];
+
 // How long to wait before re-checking a follow that came back false: one
 // delay per re-check, each counted from the previous check.
 //
@@ -1011,6 +1016,27 @@ async function sendPostbackOnce({
   }
 }
 
+// Sends a follow prompt, and tries again when the provider refused it. An
+// unclear failure may have been delivered, and a rate limit or an expired token
+// does not pass within seconds, so those are left to the caller right away.
+async function sendFollowPrompt(send: () => Promise<unknown>): Promise<void> {
+  for (const delay of FOLLOW_PROMPT_RETRY_DELAYS_MS) {
+    try {
+      await send();
+      return;
+    } catch (error) {
+      if (
+        !isConfirmedSendRejection(error) ||
+        error instanceof RateLimitError ||
+        error instanceof TokenExpiredError
+      )
+        throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  await send();
+}
+
 // Tells someone whose "I'm following" tap is being re-checked that it is being
 // looked at, so the chat does not sit silent while Instagram catches up with
 // the follow. Opt-in through FOLLOW_RECHECK_ACK_MESSAGE, and best-effort: it
@@ -1236,24 +1262,42 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         commenterName,
       });
       try {
-        await sendPostbackOnce({
-          operationId,
-          send: () =>
-            sendDirectMessageWithButton({
-              context: accessToken,
-              instagramAccountId: automation.instagramAccount.instagramId,
-              userId: userId,
-              text: promptText,
-              buttonTitle:
-                automation.followPromptButtonLabel || "i'm following",
-              payload: `followcheck:${automation.id}`,
-            }),
-        });
+        await sendFollowPrompt(() =>
+          sendPostbackOnce({
+            operationId,
+            send: () =>
+              sendDirectMessageWithButton({
+                context: accessToken,
+                instagramAccountId: automation.instagramAccount.instagramId,
+                userId: userId,
+                text: promptText,
+                buttonTitle:
+                  automation.followPromptButtonLabel || "i'm following",
+                payload: `followcheck:${automation.id}`,
+              }),
+          }),
+        );
       } catch (error) {
         console.log(
           "[DM Worker] Failed to re-send follow prompt:",
           formatError(error),
         );
+        await prisma.operationalEvent
+          .create({
+            data: {
+              workspaceId: automation.workspaceId,
+              source: "WORKER",
+              level: "ERROR",
+              message: `Follow prompt could not be sent: ${formatError(error)}`,
+              payload: {
+                automationId: automation.id,
+                automationName: automation.name,
+                userId,
+                commenterName,
+              },
+            },
+          })
+          .catch(() => {});
       }
       return;
     }

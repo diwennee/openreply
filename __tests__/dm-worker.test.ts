@@ -151,6 +151,7 @@ vi.mock("bullmq", () => {
 });
 
 import { MetaApiError, RateLimitError } from "@/lib/meta/client";
+import { ZernioApiError } from "@/lib/zernio/client";
 import { createDMWorker } from "../lib/queue/dm-worker";
 import { getRedisConnection } from "@/lib/queue/client";
 import { hashRecipientId } from "@/lib/tracking/server";
@@ -1993,6 +1994,75 @@ describe("DM Worker — follow-gate re-check", () => {
     expect(mockQueueAdd).not.toHaveBeenCalled();
     // Nor is it a rejection: they were never told to follow before this.
     expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("DM Worker — refused follow prompt", () => {
+  // Runs a tap on the opening DM's button by someone who does not follow yet.
+  const tapOpeningDm = async () => {
+    vi.useFakeTimers();
+    try {
+      const done = getProcessor()(
+        createMockPostbackJob({
+          instagramAccountId: "ig_456",
+          userId: "commenter_999",
+          payload: "followcheck:auto_789:open",
+        })
+      );
+      await vi.runAllTimersAsync();
+      await done;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  beforeEach(() => {
+    mockPrisma.automation.findFirst.mockResolvedValue({
+      ...mockAutomation,
+      requireFollow: true,
+      trackedLinks: [],
+    });
+    mockGetUserFollowStatus.mockResolvedValue(false);
+  });
+
+  afterEach(() => {
+    mockSendDirectMessageWithButton.mockReset();
+  });
+
+  it("sends the prompt again after the provider refused it", async () => {
+    mockSendDirectMessageWithButton.mockRejectedValueOnce(new ZernioApiError(409));
+
+    await tapOpeningDm();
+
+    expect(mockSendDirectMessageWithButton).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.operationalEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("gives up after three more tries and records the failure", async () => {
+    mockSendDirectMessageWithButton.mockRejectedValue(new ZernioApiError(409));
+
+    await tapOpeningDm();
+
+    expect(mockSendDirectMessageWithButton).toHaveBeenCalledTimes(4);
+    expect(mockPrisma.operationalEvent.create).toHaveBeenCalledExactlyOnceWith({
+      data: expect.objectContaining({
+        workspaceId: "workspace_123",
+        level: "ERROR",
+        message: expect.stringContaining("HTTP 409"),
+      }),
+    });
+  });
+
+  it.each([
+    ["may have been delivered", new Error("socket hang up")],
+    ["was rate limited", new RateLimitError("Too many calls")],
+  ])("does not repeat a prompt that %s", async (_reason, error) => {
+    mockSendDirectMessageWithButton.mockRejectedValue(error);
+
+    await tapOpeningDm();
+
+    expect(mockSendDirectMessageWithButton).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.operationalEvent.create).toHaveBeenCalledTimes(1);
   });
 });
 
