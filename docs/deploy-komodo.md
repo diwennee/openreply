@@ -4,7 +4,7 @@ This branch integrates seven upstream PRs: [#154](https://github.com/diwennee/op
 
 ## GHCR and Komodo
 
-1. Enable Actions in the fork if GitHub has disabled them by default. Check the CI and GHCR job succeeds before deploying.
+1. GitHub Actions has been enabled on this fork. The CI workflow runs on pushes to `komodo-hardening`; its GHCR job publishes only after the checks succeed. Check the [Actions runs](https://github.com/scalesynthai/openreply/actions/workflows/ci.yml) before deploying. A successful build creates `ghcr.io/scalesynthai/openreply:komodo-hardening` and a matching `sha-<full-commit-sha>` tag. The Docker Hub workflow is separate and remains opt-in.
 2. In Komodo create a Stack pointing to this repository, branch `komodo-hardening`, compose file `docker-compose.komodo.yml`. Use the stack environment from `deploy/komodo.env.example`. The compose file uses a prebuilt image (no build).
 3. Fill every required secret using independent random values, and set your admin email, HTTPS URL, email provider and Meta app settings. Keep the same encryption key on upgrades. Passwords must be URL-safe (hex is suitable). Do not commit the filled environment file.
 4. If the GHCR package is private, configure a read-only GHCR registry credential in Komodo. Prefer a tested immutable `sha-...` image tag after first deployment.
