@@ -40,6 +40,13 @@ describe("language preference", () => {
     expect(t("Settings")).toBe("Ajustes");
   });
 
+  it("renders French from the saved cookie", async () => {
+    store.get.mockReturnValue({ value: "fr" });
+    const { locale, t } = await getI18n();
+    expect(locale).toBe("fr");
+    expect(t("Settings")).toBe("Paramètres");
+  });
+
   it("falls back to English for an invalid cookie", async () => {
     store.get.mockReturnValue({ value: "unsupported" });
     expect((await getI18n()).locale).toBe("en");
