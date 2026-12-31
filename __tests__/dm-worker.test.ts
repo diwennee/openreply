@@ -842,6 +842,26 @@ describe("DM Worker — Full Pipeline", () => {
     expect(mockSendDirectMessageWithButton).not.toHaveBeenCalled();
   });
 
+  it.each(["followcheck:auto_789:open", "reveal:auto_789:open"])(
+    "keeps unknown follow status locked after tapping %s",
+    async (payload) => {
+      mockPrisma.automation.findFirst.mockResolvedValue({
+        ...mockAutomation,
+        requireFollow: true,
+        trackedLinks: [],
+      });
+      mockGetUserFollowStatus.mockResolvedValue(null);
+      await getProcessor()(createMockPostbackJob({
+        instagramAccountId: "ig_456",
+        userId: "commenter_999",
+        payload,
+      }));
+      expect(mockSendDirectMessage).not.toHaveBeenCalled();
+      expect(mockSendDirectMessageWithButton).toHaveBeenCalled();
+      expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
+    }
+  );
+
   it("should deliver a follow-gated read fallback once the user follows", async () => {
     mockPrisma.automation.findMany.mockResolvedValue([]);
     mockPrisma.automation.findFirst.mockResolvedValue({
@@ -1696,7 +1716,7 @@ describe("DM Worker — DM keyword trigger", () => {
 });
 
 describe("Zernio worker routing", () => {
-  it("fails open on unknown follow status and sends once through the selected provider", async () => {
+  it("keeps the resource locked on unknown follow status through the selected provider", async () => {
     mockPrisma.zernioConnection.findUnique.mockResolvedValue({
       apiKey: "encrypted_key",
     });
@@ -1733,9 +1753,12 @@ describe("Zernio worker routing", () => {
       expect(fetchMock.mock.calls[1][0]).toContain(
         "/inbox/comments/media_101/comment_555/private-reply"
       );
-      expect(JSON.parse(fetchMock.mock.calls[1][1].body).accountId).toBe(
-        "zernio_selected"
-      );
+      const sent = JSON.parse(fetchMock.mock.calls[1][1].body);
+      expect(sent.accountId).toBe("zernio_selected");
+      expect(sent.buttons).toEqual([
+        expect.objectContaining({ type: "postback", payload: "followcheck:auto_789" })
+      ]);
+      expect(sent.message).not.toContain("https://example.com");
       expect(mockSendPrivateReply).not.toHaveBeenCalled();
       expect(mockSendPrivateReplyWithButton).not.toHaveBeenCalled();
       expect(mockPrisma.dmLog.update).toHaveBeenCalledWith(

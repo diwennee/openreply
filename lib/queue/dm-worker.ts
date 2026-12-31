@@ -173,6 +173,17 @@ type WorkerTrackedLink = {
  * `linkButtonLabel`; each additional link uses its own stored `label`. Capped at
  * Meta's 3-button limit for a button template.
  */
+// Before verification, never expand tracked links or emit configured HTTP URLs.
+// The same guard is used for opening, public and verification messages.
+function renderGateMessage({
+  message,
+  commenterName,
+}: { message: string; commenterName?: string | null }): string {
+  return renderMessageWithoutLink({ message, commenterName })
+    .replace(/(?:https?:\/\/|www\.)[^\s<>"']+/gi, "")
+    .trim() || "Tap to verify your follower status.";
+}
+
 function buildLinkButtons(
   trackedLinks: WorkerTrackedLink[],
   primaryLabel: string | null,
@@ -596,11 +607,13 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     ) {
       try {
         const chosen = replyPool[Math.floor(Math.random() * replyPool.length)];
-        const publicReply = renderMessageWithTracking({
-          message: chosen,
-          commenterName,
-          trackedLinks: automation.trackedLinks,
-        });
+        const publicReply = automation.requireFollow
+          ? renderGateMessage({ message: chosen, commenterName })
+          : renderMessageWithTracking({
+              message: chosen,
+              commenterName,
+              trackedLinks: automation.trackedLinks,
+            });
         await sendCommentReply({
           context: accessToken,
           commentId: commentId,
@@ -741,10 +754,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
         context: accessToken,
         recipientId: commenterId,
       });
-      sendFollowPrompt =
-        accessToken.provider === "ZERNIO"
-          ? alreadyFollows === false
-          : alreadyFollows !== true;
+      // Only an explicit positive answer can unlock a gated resource.
+      sendFollowPrompt = alreadyFollows !== true;
     }
 
     let claimed;
@@ -763,11 +774,13 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     let delivered = false;
     try {
       if (useOpeningDm) {
-        const openingText = renderMessageWithTracking({
-          message: automation.openingDmMessage as string,
-          commenterName,
-          trackedLinks: [],
-        });
+        const openingText = automation.requireFollow
+          ? renderGateMessage({ message: automation.openingDmMessage as string, commenterName })
+          : renderMessageWithTracking({
+              message: automation.openingDmMessage as string,
+              commenterName,
+              trackedLinks: [],
+            });
         await sendPrivateReplyWithButton({
           context: accessToken,
           instagramAccountId: automation.instagramAccount.instagramId,
@@ -780,10 +793,10 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           postId: mediaId,
         });
       } else if (sendFollowPrompt) {
-        const promptText = renderMessageWithoutLink({
+        const promptText = renderGateMessage({
           message:
             automation.followPromptMessage ||
-            "quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over",
+            "Follow the account, then tap to verify and unlock your link.",
           commenterName,
         });
         await sendPrivateReplyWithButton({
@@ -1049,8 +1062,9 @@ async function sendFollowRecheckAck({
   userId: string;
   operationId: string | null;
 }): Promise<void> {
-  const message = process.env.FOLLOW_RECHECK_ACK_MESSAGE?.trim();
-  if (!message) return;
+  const configuredMessage = process.env.FOLLOW_RECHECK_ACK_MESSAGE?.trim();
+  if (!configuredMessage) return;
+  const message = renderGateMessage({ message: configuredMessage });
   try {
     // One acknowledgement per re-check cycle: a burst of taps collapses into a
     // single re-check (bucketed job id) and should get a single reply too.
@@ -1163,13 +1177,10 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     ]))
     .digest("hex");
 
-  // Follow-gate: before revealing the link, verify the user follows. On a
-  // `followcheck:` tap a non-follower gets the prompt again (no quota spent);
-  // on a read fallback a non-follower is silently skipped — the gate must not
-  // be bypassable by just reading the DM and waiting. On a tap, following or
-  // unverifiable (null) falls through and delivers the link — fail-open so a
-  // real follower is never trapped.
-  if ((isFollowCheck || fallback) && automation.requireFollow) {
+  // Every reveal of a gated campaign needs an explicit positive follow check,
+  // including legacy reveal payloads after a campaign changes configuration.
+  // Missing consent, provider errors and unknown statuses never unlock a link.
+  if (automation.requireFollow) {
     const follows = await getUserFollowStatus({
       context: accessToken,
       recipientId: userId,
@@ -1179,15 +1190,14 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     // "User consent is required", i.e. null), so failing open here handed the
     // link to anyone who read the opening DM and waited, follower or not.
     if (fallback && follows !== true) return;
-    if (follows === false) {
-      if (fallback) return;
+    if (follows !== true) {
 
       // A tap on an opening-DM button is not a claim to follow — most people
       // who tap it simply don't follow yet — so they get the follow prompt
       // right away. Only the prompt's own button earns the delayed re-check;
       // holding an opening tap for it left people staring at a silent chat.
       if (!fromOpeningDm) {
-        // A `false` on a button tap: give the follow time to register and look
+        // An unconfirmed follow on a button tap: give the follow time to register and look
         // again, rather than rejecting someone who just followed.
         //
         // The job id is bucketed by the recheck window, not fixed per user.
@@ -1228,17 +1238,17 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
           return;
         }
 
-        // Last `false`: they are genuinely not following. Record it — this
-        // branch used to return without writing anything at all, so a gate that
-        // turned people away left no trace and its rejection rate could not be
-        // measured, only guessed at from complaints.
+        // Record the exhausted verification without treating an unknown result
+        // as proof that this user is not following.
         await prisma.operationalEvent
           .create({
             data: {
               workspaceId: automation.workspaceId,
               source: "WORKER",
               level: "INFO",
-              message: "Follow gate rejected a button tap",
+              message: follows === false
+                ? "Follow gate rejected a button tap"
+                : "Follow gate could not verify follower status",
               payload: {
                 automationId: automation.id,
                 automationName: automation.name,
@@ -1250,10 +1260,10 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
           .catch(() => {});
       }
 
-      const promptText = renderMessageWithoutLink({
-        message:
-          automation.followPromptMessage ||
-          "quick favor before i send your link. i don't make any money from this, it's free. if you want to support me, just don't unfollow after, and star the repo on github if it helps you. tap the button once you're following and i'll send it over",
+      const promptText = renderGateMessage({
+        message: follows === null
+          ? "I couldn't verify your follower status yet. Please reply here or tap to try again."
+          : automation.followPromptMessage || "Follow the account, then tap to verify and unlock your link.",
         commenterName,
       });
       try {
@@ -1597,21 +1607,14 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
 
     // Follow gate: anyone not confirmed as a follower gets the prompt instead of
     // the link, with the same `followcheck:` button that re-verifies on tap.
-    // `null` (unverifiable) prompts too — this is first contact, exactly like a
-    // comment, so it follows processComment's fail-closed rule rather than the
-    // postback path's fail-open one. Fail-open is only safe after a tap, where
-    // the user has already claimed to follow; here it would hand the link to
-    // anyone whose status the API happens not to resolve.
+    // Unknown follow status is never sufficient, even after a button tap.
     let sendFollowPrompt = false;
     if (automation.requireFollow) {
       const follows = await getUserFollowStatus({
         context: accessToken,
         recipientId: senderId,
       });
-      sendFollowPrompt =
-        accessToken.provider === "ZERNIO"
-          ? follows === false
-          : follows !== true;
+      sendFollowPrompt = follows !== true;
     }
 
     const usage = await reserveWorkspaceDMSend(automation.workspaceId);
@@ -1638,7 +1641,7 @@ async function processMessage(job: Job<ProcessMessageJob>): Promise<void> {
 
     try {
       if (sendFollowPrompt) {
-        const promptText = renderMessageWithoutLink({
+        const promptText = renderGateMessage({
           message:
             automation.followPromptMessage ||
             "Almost there! Follow me and tap the button below to grab your link 💛",

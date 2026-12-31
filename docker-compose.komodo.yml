@@ -1,0 +1,84 @@
+# Komodo: deploy a prebuilt GHCR image, not a local Docker build.
+# Populate the stack environment from deploy/komodo.env.example.
+x-app: &app
+  image: ${OPENREPLY_IMAGE:-ghcr.io/scalesynthai/openreply:komodo-hardening}
+  restart: unless-stopped
+  env_file: .env
+  environment: &app-env
+    DATABASE_URL: postgresql://openreply:${POSTGRES_PASSWORD:?Set URL-safe POSTGRES_PASSWORD}@postgres:5432/openreply
+    REDIS_URL: redis://:${REDIS_PASSWORD:?Set URL-safe REDIS_PASSWORD}@redis:6379
+    ALLOWED_EMAILS: ${ALLOWED_EMAILS:?Set your allowed admin email}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: openreply
+      POSTGRES_USER: openreply
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U openreply -d openreply"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  web:
+    <<: *app
+    command: ["sh", "-c", "npx --no-install prisma migrate deploy && exec npm run start"]
+    ports:
+      - "${OPENREPLY_BIND_IP:-127.0.0.1}:${OPENREPLY_PORT:-3000}:3000"
+    healthcheck:
+      # Health endpoint can report 503 until the worker starts; check liveness.
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/health').then(() => process.exit(0), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  worker:
+    <<: *app
+    command: ["npm", "run", "worker"]
+    depends_on:
+      web:
+        condition: service_healthy
+
+  cron:
+    <<: *app
+    command: ["sh", "scripts/cron.sh"]
+    environment:
+      <<: *app-env
+      CRON_BASE_URL: http://web:3000
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  redisdata:
