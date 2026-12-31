@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, komodo-hardening]
+  workflow_dispatch:
   pull_request:
     branches: [main]
 
@@ -54,3 +55,40 @@ jobs:
           INSTAGRAM_APP_SECRET: test
           FACEBOOK_APP_SECRET: test
           WEBHOOK_VERIFY_TOKEN: test
+
+  ghcr:
+    name: Build and publish Komodo image
+    needs: test
+    if: github.repository == 'scalesynthai/openreply' && github.ref == 'refs/heads/komodo-hardening' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: komodo-ghcr
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/scalesynthai/openreply
+          tags: |
+            type=raw,value=komodo-hardening
+            type=sha,prefix=sha-,format=long
+      - uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
