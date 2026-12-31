@@ -323,6 +323,7 @@ async function holdComment(
     automationId,
     commentId,
     status: { not: "SENT" as const },
+    dmSentAt: null,
     dmDeliveryUnconfirmed: ownsClaim,
     attempts: { lt: MAX_COMMENT_SEND_ATTEMPTS },
   };
@@ -435,19 +436,34 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   // holds its slot. Public replies still go out for the remaining campaigns.
   let dmDeferred = false;
 
-  for (const automation of automations) {
-    // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
-    const matchResult = automation.matchAnyWord
-      ? { matched: true, matchedKeyword: null }
-      : matchKeywords(
-          commentText,
-          automation.keywords,
-          automation.wholeWordMatch
-        );
+  // "Any word" campaigns fire on every comment; otherwise require a keyword hit.
+  const matchedCampaigns = automations
+    .map((automation) => ({
+      automation,
+      matchResult: automation.matchAnyWord
+        ? { matched: true, matchedKeyword: null }
+        : matchKeywords(
+            commentText,
+            automation.keywords,
+            automation.wholeWordMatch
+          ),
+    }))
+    .filter(({ matchResult }) => matchResult.matched);
 
-    if (!matchResult.matched) {
-      continue;
-    }
+  // A campaign bound to this exact post is more specific than an any-post
+  // catch-all, so when one matches it answers alone: the catch-all neither
+  // takes the one private reply Meta allows nor adds a second public reply.
+  const postSpecificMatched = matchedCampaigns.some(
+    ({ automation }) =>
+      !automation.matchAnyPost &&
+      (automation.postId === mediaId ||
+        (Boolean(originalMediaId) && automation.postId === originalMediaId))
+  );
+  const campaignsToRun = postSpecificMatched
+    ? matchedCampaigns.filter(({ automation }) => !automation.matchAnyPost)
+    : matchedCampaigns;
+
+  for (const { automation, matchResult } of campaignsToRun) {
 
     const existingLog = await prisma.dmLog.findUnique({
       where: {
@@ -466,7 +482,10 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       existingLog.dmDeliveryUnconfirmed = true;
     }
 
-    const alreadyDmd = existingLog?.status === "SENT";
+    // dmSentAt is the delivery record: a row can carry it under another status
+    // (older workers overwrote a sent row with FAILED), and sending again would
+    // repeat a DM the commenter already has.
+    const alreadyDmd = existingLog?.status === "SENT" || Boolean(existingLog?.dmSentAt);
     const alreadyPublicReplied = Boolean(existingLog?.publicReplySentAt);
     const needsDm = !alreadyDmd && !existingLog?.dmDeliveryUnconfirmed &&
       (existingLog?.attempts ?? 0) < MAX_COMMENT_SEND_ATTEMPTS;
@@ -502,10 +521,11 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           status: "FAILED",
           errorMessage: "No Instagram access token available",
         },
-        update: {
-          status: "FAILED",
-          errorMessage: "No Instagram access token available",
-        },
+        // The DM may already be sent, with only the public reply left to
+        // retry: keep the row's delivery status and record the reply failure.
+        update: alreadyDmd
+          ? { publicReplyError: "No Instagram access token available" }
+          : { status: "FAILED", errorMessage: "No Instagram access token available" },
       });
       continue;
     }
@@ -536,10 +556,11 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           status: "FAILED",
           errorMessage: "Failed to decrypt Instagram access token",
         },
-        update: {
-          status: "FAILED",
-          errorMessage: "Failed to decrypt Instagram access token",
-        },
+        // The DM may already be sent, with only the public reply left to
+        // retry: keep the row's delivery status and record the reply failure.
+        update: alreadyDmd
+          ? { publicReplyError: "Failed to decrypt Instagram access token" }
+          : { status: "FAILED", errorMessage: "Failed to decrypt Instagram access token" },
       });
       continue;
     }

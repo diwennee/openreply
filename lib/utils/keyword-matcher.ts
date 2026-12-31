@@ -122,6 +122,25 @@ export function stripSpecialCharacters(text: string): string {
 }
 
 /**
+ * Canonical form for emoji comparison: drops skin-tone modifiers
+ * (U+1F3FB..U+1F3FF), variation selectors and whitespace, so "🙌🏻" and "🙌"
+ * compare equal.
+ */
+export function normalizeEmoji(text: string): string {
+  return text.replace(/[\u{1F3FB}-\u{1F3FF}\u{FE0E}\u{FE0F}\s]/gu, "");
+}
+
+/** True when the (normalized) text is non-empty and made only of emoji. */
+function isEmojiOnly(text: string): boolean {
+  return (
+    text.length > 0 &&
+    /^(?:\p{Extended_Pictographic}|\p{Regional_Indicator}|\u{200D}|\u{20E3})+$/u.test(
+      text
+    )
+  );
+}
+
+/**
  * Remove diacritics from Latin-script text, leaving every other script byte
  * for byte identical.
  *
@@ -180,17 +199,26 @@ export function matchKeywords(
   const cleanedText = foldDiacritics(
     stripSpecialCharacters(normalizeArabicScript(commentText))
   ).toLowerCase();
-
-  if (!cleanedText) {
-    return { matched: false, matchedKeyword: null };
-  }
+  const emojiText = normalizeEmoji(commentText);
 
   for (const keyword of keywords) {
     const cleanedKeyword = foldDiacritics(
       stripSpecialCharacters(normalizeArabicScript(keyword))
     ).toLowerCase();
 
-    if (!cleanedKeyword) continue;
+    // An emoji-only keyword ("🔥", "🙌🏻") is erased by stripSpecialCharacters,
+    // so it is compared against the raw comment instead, ignoring skin tones
+    // and variation selectors. Whole-word matching does not apply to emoji:
+    // people stack them ("🔥🔥🔥") with no separator.
+    if (!cleanedKeyword) {
+      const emojiKeyword = normalizeEmoji(keyword);
+      if (isEmojiOnly(emojiKeyword) && emojiText.includes(emojiKeyword)) {
+        return { matched: true, matchedKeyword: keyword };
+      }
+      continue;
+    }
+
+    if (!cleanedText) continue;
 
     // Only numeric-like keywords get the O/0 fold — a word keyword compares
     // exactly as before.
@@ -209,9 +237,12 @@ export function matchKeywords(
       );
       // Unicode-aware "whole word": the keyword must not be flanked by another
       // letter or number. Lookarounds replace ASCII `\b`, which never fires
-      // between two non-Latin characters.
+      // between two non-Latin characters. Combining marks count as part of the
+      // word too: the vowel sign after "बुक" in "बुकिंग" means the word goes on.
+      // The one exception is a trailing Devanagari nukta (U+093C), which many
+      // people leave out, so a "चीज" keyword still matches "चीज़".
       const regex = new RegExp(
-        `(?<![\\p{L}\\p{N}])${escapedKeyword}(?![\\p{L}\\p{N}])`,
+        `(?<![\\p{L}\\p{N}\\p{M}])${escapedKeyword}(?!\\u093C?(?!\\u093C)[\\p{L}\\p{N}\\p{M}])`,
         "iu"
       );
       if (regex.test(compareText)) {

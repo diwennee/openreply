@@ -301,3 +301,40 @@ describe("matchKeywords — diacritics", () => {
     expect(matchKeywords("иод", ["йод"], true).matched).toBe(false);
   });
 });
+
+describe("matchKeywords — emoji keywords", () => {
+  it("matches an emoji-only comment against an emoji keyword", () => {
+    expect(matchKeywords("🙌", ["harness", "🙌"], true)).toEqual({
+      matched: true,
+      matchedKeyword: "🙌",
+    });
+  });
+
+  it("ignores skin tones on either side", () => {
+    expect(matchKeywords("🙌🏻", ["🙌"], true).matched).toBe(true);
+    expect(matchKeywords("🙌", ["🙌🏽"], true).matched).toBe(true);
+  });
+
+  it("ignores variation selectors", () => {
+    expect(matchKeywords("❤️", ["❤"], true).matched).toBe(true);
+  });
+
+  it("matches stacked emoji and emoji inside text", () => {
+    expect(matchKeywords("🔥🔥🔥", ["🔥"], true).matched).toBe(true);
+    expect(matchKeywords("great reel 🔥 thanks", ["🔥"], true).matched).toBe(true);
+  });
+
+  it("does not match a different emoji", () => {
+    expect(matchKeywords("😂", ["🔥", "🙌"], true).matched).toBe(false);
+  });
+
+  it("still matches word keywords when emoji keywords are present", () => {
+    expect(matchKeywords("Harness", ["🙌", "harness"], true).matchedKeyword).toBe(
+      "harness"
+    );
+  });
+
+  it("keeps ignoring keywords that are only punctuation", () => {
+    expect(matchKeywords("!!!", ["!!!"], true).matched).toBe(false);
+  });
+});

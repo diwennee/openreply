@@ -16,6 +16,8 @@ export async function claimCommentDelivery(
       ...(leg === "dm"
         ? {
             status: { not: "SENT" as const },
+            // A recorded send is final even if a later write changed status.
+            dmSentAt: null,
             dmDeliveryUnconfirmed: false,
             attempts: { lt: MAX_COMMENT_SEND_ATTEMPTS },
           }

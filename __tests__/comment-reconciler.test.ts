@@ -122,6 +122,8 @@ describe("comment polling does not recreate unsafe sends", () => {
       errorMessage: "MetaApiError 1: An unknown error has occurred.",
     },
     { status: "PENDING", attempts: 1, dmDeliveryUnconfirmed: true },
+    // A sent DM whose row was later overwritten with FAILED (issue #69).
+    { status: "FAILED", attempts: 1, dmSentAt: new Date() },
   ])(
     "leaves an unsafe old comment alone while continuing new comments: %j",
     async (state) => {
@@ -135,4 +137,20 @@ describe("comment polling does not recreate unsafe sends", () => {
         expect(data.commentId).toBe("new");
     },
   );
+
+  it("still retries a failed comment that has no recorded send", async () => {
+    mockPrisma.dmLog.findMany.mockResolvedValue([
+      {
+        commentId: "old",
+        status: "FAILED",
+        attempts: 1,
+        dmDeliveryUnconfirmed: false,
+        dmSentAt: null,
+        publicReplySentAt: new Date(),
+      },
+    ]);
+    await reconcileComments();
+    const queued = queueAdd.mock.calls.map(([, data]) => data.commentId);
+    expect(queued).toContain("old");
+  });
 });
