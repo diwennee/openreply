@@ -10,7 +10,8 @@
  */
 
 import { useI18n } from "@/lib/i18n/provider";
-import { useEffect, useState } from "react";
+import { formats, mediaFormat, type Format } from "@/lib/workspace-views";
+import { useEffect, useEffectEvent, useState } from "react";
 import { readCache, writeCache } from "@/lib/client-cache";
 
 const PAGE_SIZE = 60;
@@ -19,6 +20,7 @@ interface InstagramPost {
   id: string;
   caption?: string;
   media_type: string;
+  media_product_type?: string;
   media_url?: string;
   thumbnail_url?: string;
   permalink?: string;
@@ -26,19 +28,16 @@ interface InstagramPost {
 }
 
 interface PostPickerProps {
+  initialPostId?: string;
   selectedPostId: string | null;
   instagramAccountId?: string | null;
   /** postId -> name of the campaign already using it. Flagged in the grid. */
   usedPostIds?: Record<string, string>;
-  onSelect: (
-    postId: string,
-    postUrl?: string,
-    thumbUrl?: string,
-    caption?: string
-  ) => void;
+  onSelect: (postId: string, postUrl?: string, thumbUrl?: string, caption?: string) => void;
 }
 
 export default function PostPicker({
+  initialPostId,
   selectedPostId,
   instagramAccountId,
   usedPostIds,
@@ -56,6 +55,14 @@ export default function PostPicker({
   // posts, rendering every tile at once is enough to make mobile Safari drop
   // the page, so they are revealed in batches.
   const [shown, setShown] = useState(PAGE_SIZE);
+
+  const [format, setFormat] = useState<Format>("All posts");
+  // Only accept a linked post once Instagram returns it for the selected account.
+  const selectLinked = useEffectEvent((items: InstagramPost[]) => {
+    if (selectedPostId || !initialPostId) return;
+    const post = items.find((item) => item.id === initialPostId);
+    if (post) onSelect(post.id, post.permalink, post.thumbnail_url ?? post.media_url, post.caption);
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -84,6 +91,7 @@ export default function PostPicker({
         if (cancelled) return;
         if (data.success) {
           setPosts(data.data);
+          selectLinked(data.data);
           setLimitations(data.limitations ?? []);
           writeCache(cacheKey, data.data);
         } else if (!cached.data) {
@@ -115,7 +123,9 @@ export default function PostPicker({
   if (error) {
     return (
       <div className="text-center py-8">
-        <p className="text-sm text-muted">{error === "Failed to load posts" ? t("Failed to load posts") : error}</p>
+        <p className="text-sm text-muted">
+          {error === "Failed to load posts" ? t("Failed to load posts") : error}
+        </p>
         <p className="text-xs text-zinc-500 mt-1">{t("Connect your Instagram account first")}</p>
       </div>
     );
@@ -129,18 +139,25 @@ export default function PostPicker({
     );
   }
 
-  const matching = query.trim()
-    ? posts.filter((p) =>
-        (p.caption ?? "").toLowerCase().includes(query.trim().toLowerCase())
-      )
-    : posts;
+  const matching = posts.filter(
+    (p) =>
+      (format === "All posts" || format === mediaFormat(p.media_product_type, p.media_type)) &&
+      (p.caption ?? "").toLowerCase().includes(query.trim().toLowerCase())
+  );
+  // Keep the selected post visible even if it is older than the first batch.
+  const selected = matching.findIndex((p) => p.id === selectedPostId);
+  if (selected >= shown) matching.unshift(...matching.splice(selected, 1));
 
   const visible = matching.slice(0, shown);
   const remaining = matching.length - visible.length;
 
   return (
     <div className="space-y-2">
-      {limitations.map(note => <p key={note} className="text-xs text-muted">{note}</p>)}
+      {limitations.map((note) => (
+        <p key={note} className="text-xs text-muted">
+          {note}
+        </p>
+      ))}
       <div className="flex items-center justify-between gap-2">
         <input
           value={query}
@@ -154,11 +171,28 @@ export default function PostPicker({
           placeholder={t("Search your posts by caption…")}
           className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-zinc-500 focus:border-accent/40 focus:outline-none"
         />
-        <span className="shrink-0 text-xs text-muted">{posts.length}</span>
+        <select
+          className="control shrink-0 !px-2"
+          value={format}
+          aria-label={t("Format")}
+          onChange={(e) => {
+            setFormat(e.target.value as Format);
+            setShown(PAGE_SIZE);
+          }}
+        >
+          {formats.map((f) => (
+            <option value={f} key={f}>
+              {t(f)}
+            </option>
+          ))}
+        </select>
+        <span className="shrink-0 text-xs text-muted">{matching.length}</span>
       </div>
       {visible.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted">
-          {t("No posts match “")}{query}{t("”")}
+          {t("No posts match “")}
+          {query}
+          {t("”")}
         </p>
       ) : (
         <>
@@ -178,20 +212,21 @@ export default function PostPicker({
               const isUsed = Boolean(usedByName) && !isSelected;
               const thumb = post.thumbnail_url ?? post.media_url;
               const isVideo = post.media_type === "VIDEO";
-              const showVideo =
-                isVideo && hoveredId === post.id && Boolean(post.media_url);
+              const showVideo = isVideo && hoveredId === post.id && Boolean(post.media_url);
               return (
-          <button
-            key={post.id}
-            type="button"
-            onClick={() => onSelect(post.id, post.permalink, thumb, post.caption)}
-            onMouseEnter={() => setHoveredId(post.id)}
-            onMouseLeave={() =>
-              setHoveredId((cur) => (cur === post.id ? null : cur))
-            }
-            aria-pressed={isSelected}
-            title={isUsed && usedByName ? t("Already used by \"{name}\"", { name: usedByName }) : undefined}
-            className={`
+                <button
+                  key={post.id}
+                  type="button"
+                  onClick={() => onSelect(post.id, post.permalink, thumb, post.caption)}
+                  onMouseEnter={() => setHoveredId(post.id)}
+                  onMouseLeave={() => setHoveredId((cur) => (cur === post.id ? null : cur))}
+                  aria-pressed={isSelected}
+                  title={
+                    isUsed && usedByName
+                      ? t('Already used by "{name}"', { name: usedByName })
+                      : undefined
+                  }
+                  className={`
               relative aspect-square rounded overflow-hidden border-2
               ${
                 isSelected
@@ -201,40 +236,40 @@ export default function PostPicker({
                     : "border-border hover:border-border-hover"
               }
             `}
-          >
-            {thumb ? (
-              <img
-                src={thumb}
-                alt={post.caption?.slice(0, 50) ?? t("Instagram post")}
-                loading="lazy"
-                decoding="async"
-                className={`w-full h-full object-cover ${isUsed ? "opacity-75" : ""}`}
-              />
-            ) : (
-              <div className="w-full h-full bg-surface flex items-center justify-center">
-                <span className="text-xs text-muted">{t("No image")}</span>
-              </div>
-            )}
-            {showVideo && (
-              <video
-                src={post.media_url}
-                poster={thumb}
-                autoPlay
-                muted
-                loop
-                playsInline
-                preload="none"
-                className={`absolute inset-0 h-full w-full object-cover ${
-                  isUsed ? "opacity-60" : ""
-                }`}
-              />
-            )}
-            {isSelected && (
-              <span className="absolute bottom-0 inset-x-0 bg-accent text-white text-xs py-1">
-                {t("Selected")}
-              </span>
-            )}
-          </button>
+                >
+                  {thumb ? (
+                    <img
+                      src={thumb}
+                      alt={post.caption?.slice(0, 50) ?? t("Instagram post")}
+                      loading="lazy"
+                      decoding="async"
+                      className={`w-full h-full object-cover ${isUsed ? "opacity-75" : ""}`}
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-surface flex items-center justify-center">
+                      <span className="text-xs text-muted">{t("No image")}</span>
+                    </div>
+                  )}
+                  {showVideo && (
+                    <video
+                      src={post.media_url}
+                      poster={thumb}
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      preload="none"
+                      className={`absolute inset-0 h-full w-full object-cover ${
+                        isUsed ? "opacity-60" : ""
+                      }`}
+                    />
+                  )}
+                  {isSelected && (
+                    <span className="absolute bottom-0 inset-x-0 bg-accent text-white text-xs py-1">
+                      {t("Selected")}
+                    </span>
+                  )}
+                </button>
               );
             })}
           </div>

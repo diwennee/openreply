@@ -3,13 +3,26 @@
 /**
  * Dashboard Home Page
  *
- * Overview cards, 7-day chart, and recent activity feed.
+ * Monthly totals, delivery trends, popular keywords and recent activity.
  */
 
 import { useI18n } from "@/lib/i18n/provider";
 import { useEffect, useState } from "react";
-import AccountSelect, { type AccountOption } from "@/components/account-select";
-import StatCard from "@/components/stat-card";
+import { type AccountOption } from "@/components/account-select";
+import { useProfileScope } from "@/components/dashboard-shell";
+import { DeliveryChart } from "@/components/follower-chart";
+import { MetricTile, NewCampaign } from "@/components/workspace-controls";
+import Link from "next/link";
+import {
+  ArrowRight,
+  Clock,
+  CursorClick,
+  Lightning,
+  PaperPlaneTilt,
+  Percent,
+  WarningCircle,
+  ChatCircle,
+} from "@phosphor-icons/react";
 import StatusBadge from "@/components/status-badge";
 
 interface DashboardStats {
@@ -29,7 +42,7 @@ interface DashboardStats {
   instagramAccounts: AccountOption[];
   selectedInstagramAccountId: string | null;
   topKeywords: { keyword: string; count: number }[];
-  dailyDMs: { date: string; count: number }[];
+  trend: { date: string; count: number }[];
   recentLogs: Array<{
     id: string;
     commenterName: string | null;
@@ -42,164 +55,132 @@ interface DashboardStats {
 }
 
 export default function DashboardPage() {
-  const { t, label } = useI18n();
+  const { t, locale } = useI18n();
+  const { accountId } = useProfileScope();
   const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [selectedAccountId, setSelectedAccountId] = useState("all");
-
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (selectedAccountId !== "all") {
-      params.set("instagramAccountId", selectedAccountId);
-    }
-
-    fetch(`/api/dashboard/stats${params.size ? `?${params}` : ""}`)
+    const ctrl = new AbortController();
+    const params = new URLSearchParams({ history: "30", instagramAccountId: accountId });
+    fetch("/api/dashboard/stats?" + params, { signal: ctrl.signal })
       .then((r) => r.json())
-      .then((data) => {
-        if (data.success) setStats(data.data);
+      .then((res) => {
+        if (!ctrl.signal.aborted) {
+          if (res.success) setStats(res.data);
+          else setFailed(true);
+        }
       })
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, [selectedAccountId]);
-
-  function handleAccountChange(accountId: string) {
-    setLoading(true);
-    setSelectedAccountId(accountId);
-  }
-
-  if (loading) {
+      .catch(() => {
+        if (!ctrl.signal.aborted) setFailed(true);
+      });
+    return () => ctrl.abort();
+  }, [accountId]);
+  if (failed)
     return (
-      <div className="space-y-6">
-        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
-          {[...Array(6)].map((_, i) => (
-            <div key={i} className="panel rounded p-5 h-32">
-              <div className="w-10 h-10 rounded bg-surface-hover" />
-              <div className="mt-4 h-6 w-16 bg-surface-hover rounded" />
-              <div className="mt-2 h-4 w-24 bg-surface-hover/60 rounded" />
-            </div>
-          ))}
-        </div>
+      <div className="card or-empty" role="alert">
+        {t("Could not load data")}{" "}
+        <button onClick={() => location.reload()} className="action">
+          {t("Refresh")}
+        </button>
       </div>
     );
-  }
-
-  const maxDM = Math.max(...(stats?.dailyDMs.map((d) => d.count) ?? [1]), 1);
-
-  const connectedCount = stats?.instagramAccounts.length ?? 0;
-
+  if (!stats) return <div className="card or-empty">{t("Loading…")}</div>;
   return (
-    <div className="space-y-8">
-      {/* Greeting header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <div className="or-page">
+      <div className="page-heading">
         <div>
-          <h1 className="text-2xl font-bold text-foreground sm:text-3xl">
-            {t("Hello, {name}!", { name: stats?.userName ?? t("there") })}
-          </h1>
-          <p className="mt-1 text-sm text-muted">
-            {t(connectedCount === 1 ? "{count} connected account" : "{count} connected accounts", { count: connectedCount })}
-            {" · "}
-            {t(stats?.contactsCount === 1 ? "{count} contact" : "{count} contacts", { count: stats?.contactsCount ?? 0 })}
-            {" · "}
-            <a href="/logs" className="text-accent hover:underline">
-              {t("See activity")}
-            </a>
+          <h1>{t("Dashboard")}</h1>
+          <p>
+            {t(stats.contactsCount === 1 ? "{count} contact" : "{count} contacts", {
+              count: stats.contactsCount,
+            })}{" "}
+            · {t("This month")}
           </p>
         </div>
-        {stats && stats.instagramAccounts.length > 1 && (
-          <AccountSelect
-            accounts={stats.instagramAccounts}
-            value={selectedAccountId}
-            onChange={handleAccountChange}
-          />
-        )}
+        <NewCampaign />
       </div>
-
-      {/* Stat Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
-        <StatCard
-          label={t("Active Campaigns")}
-          value={stats?.activeAutomations ?? 0}
+      <div className="or-metrics">
+        <MetricTile label={t("Active Campaigns")} value={stats.activeAutomations} icon={Lightning} />
+        <MetricTile
+          label={t("DMs Sent")}
+          value={stats.dmsSentMonth.toLocaleString(locale)}
+          icon={PaperPlaneTilt}
         />
-        <StatCard label={t("DMs Sent")} value={stats?.dmsSentMonth ?? 0} />
-        <StatCard label={t("Skipped")} value={stats?.dmsSkippedMonth ?? 0} />
-        <StatCard label={t("Failed")} value={stats?.dmsFailedMonth ?? 0} />
-        <StatCard label={t("Clicks")} value={stats?.clicksThisMonth ?? 0} />
-        <StatCard label={t("CTR")} value={`${stats?.ctrThisMonth ?? 0}%`} />
+        <MetricTile
+          label={t("Clicks")}
+          value={stats.clicksThisMonth.toLocaleString(locale)}
+          icon={CursorClick}
+        />
+        <MetricTile label={t("CTR")} value={stats.ctrThisMonth + "%"} icon={Percent} />
+        <MetricTile
+          label={t("Skipped")}
+          value={stats.dmsSkippedMonth.toLocaleString(locale)}
+          icon={Clock}
+        />
+        <MetricTile
+          label={t("Failed")}
+          value={stats.dmsFailedMonth.toLocaleString(locale)}
+          icon={WarningCircle}
+        />
       </div>
-
-      {/* Chart + Recent Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-6 gap-4 sm:gap-6">
-        {/* 7-Day Chart */}
-        <div className="lg:col-span-3 panel rounded p-4 sm:p-6">
-          <h2 className="text-sm font-semibold text-foreground mb-6">{t("DMs — Last 7 Days")}</h2>
-          <div className="flex items-end gap-1.5 h-40 sm:gap-2">
-            {stats?.dailyDMs.map((day) => (
-              <div key={label(day.date)} className="min-w-0 flex-1 h-full flex flex-col items-center gap-2">
-                <span className="text-xs text-muted font-medium">{day.count}</span>
-                {/* A percentage height needs a parent with a definite height, so
-                    the bar sits in a wrapper that fills the column's free space. */}
-                <div className="w-full min-h-0 flex-1 flex items-end">
-                  <div
-                    className="w-full rounded-sm bg-accent min-h-[4px]"
-                    style={{ height: `${Math.max((day.count / maxDM) * 100, 4)}%` }}
-                  />
-                </div>
-                {/* Seven labels share a phone's width, so they must not wrap. */}
-                <span className="w-full truncate text-center text-[10px] text-zinc-500">
-                  {label(day.date)}
-                </span>
+      <div className="insights-row">
+        <DeliveryChart history={stats.trend} />
+        <section className="card">
+          <div className="card-title">
+            <h2>{t("Top Keywords")}</h2>
+            <Link href="/campaigns" aria-label={t("Campaigns")} className="icon-btn">
+              <ArrowRight size={17} />
+            </Link>
+          </div>
+          {!stats.topKeywords.length && <p className="or-empty">{t("No keyword matches yet")}</p>}
+          <div className="max-h-[201px] overflow-auto">
+            {stats.topKeywords.map((k) => (
+              <div key={k.keyword} className="rank-row">
+                <i className="or-tile">
+                  <Lightning size={19} />
+                </i>
+                <strong className="min-w-0 flex-1">{k.keyword}</strong>
+                <b>{k.count.toLocaleString(locale)}</b>
               </div>
             ))}
           </div>
-        </div>
-
-        {/* Top Keywords */}
-        <div className="lg:col-span-1 panel rounded p-4 sm:p-6">
-          <h2 className="text-sm font-semibold text-foreground mb-4">{t("Top Keywords")}</h2>
-          <div className="space-y-3">
-            {stats?.topKeywords.length === 0 && (
-              <p className="text-sm text-muted py-8">{t("No keyword matches yet")}</p>
-            )}
-            {stats?.topKeywords.map((keyword) => (
-              <div key={keyword.keyword} className="flex items-center justify-between gap-3">
-                <span className="truncate text-sm font-medium text-foreground">
-                  {keyword.keyword}
-                </span>
-                <span className="text-xs text-muted">{keyword.count}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Recent Activity */}
-        <div className="lg:col-span-2 panel rounded p-4 sm:p-6">
-          <h2 className="text-sm font-semibold text-foreground mb-4">{t("Recent Activity")}</h2>
-          <div className="space-y-3 max-h-60 overflow-y-auto">
-            {stats?.recentLogs.length === 0 && (
-              <p className="text-sm text-muted text-center py-8">{t("No activity yet")}</p>
-            )}
-            {stats?.recentLogs.map((log) => (
-              <div
-                key={log.id}
-                className="flex items-center justify-between gap-3 py-2 border-b border-border last:border-0"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-foreground truncate">
-                    @{log.commenterName ?? "unknown"}
-                  </p>
-                  <p className="text-xs text-muted truncate">
-                    {log.instagramAccount
-                      ? `@${log.instagramAccount.username} · `
-                      : ""}
-                    {log.commentText}
-                  </p>
-                </div>
-                <StatusBadge status={log.status} />
-              </div>
-            ))}
-          </div>
-        </div>
+        </section>
       </div>
+      <section className="card padded-card">
+        <div className="card-title">
+          <h2>{t("Recent Activity")}</h2>
+          <Link className="action" href="/logs">
+            {t("DM Logs")}
+            <ArrowRight size={15} />
+          </Link>
+        </div>
+        {!stats.recentLogs.length && <p className="or-empty">{t("No activity yet")}</p>}
+        {stats.recentLogs.map((l) => (
+          <Link href={"/logs?status=" + encodeURIComponent(l.status)} className="rank-row" key={l.id}>
+            <i className="or-tile">
+              <ChatCircle size={18} />
+            </i>
+            <div className="min-w-0 flex-1">
+              <strong>{l.automation.name}</strong>
+              <span className="or-truncate block text-muted">
+                @{l.commenterName || "—"} · {l.commentText}
+              </span>
+            </div>
+            <span className="hidden text-muted sm:block">
+              {l.instagramAccount && "@" + l.instagramAccount.username}
+            </span>
+            <StatusBadge status={l.status} />
+            <time className="hidden w-32 text-right text-muted md:block">
+              {new Date(l.createdAt).toLocaleString(locale, {
+                month: "short",
+                day: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+            </time>
+          </Link>
+        ))}
+      </section>
     </div>
   );
 }

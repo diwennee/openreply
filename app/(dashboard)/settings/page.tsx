@@ -1,5 +1,6 @@
 "use client";
 
+import { ProfileIdentity } from "@/components/top-bar";
 import LanguageSwitcher from "@/components/language-switcher";
 import { useI18n } from "@/lib/i18n/provider";
 import { Suspense, useEffect, useState } from "react";
@@ -133,7 +134,11 @@ export default function SettingsPage() {
     membersData?.currentUserRole === "ADMIN";
 
   return (
-    <div className="max-w-2xl mx-auto space-y-8">
+    <div className="max-w-4xl mx-auto or-page">
+      <div className="page-heading">
+        <h1>{t("Settings")}</h1>
+        <span className="text-muted">{data?.workspace.name}</span>
+      </div>
       {/* Surfaces the ?instagram= code the OAuth routes redirect back with.
           Needs a Suspense boundary: useSearchParams in a prerendered client
           page fails the production build without one. */}
@@ -147,7 +152,6 @@ export default function SettingsPage() {
         <p className="text-sm text-muted">{t("Saved in this browser. Campaign messages stay unchanged.")}</p>
       </section>
 
-      <ZernioConnection canManage={canManageMembers} />
 
       <section className="panel rounded p-4 sm:p-6">
         <h2 className="text-base font-semibold mb-6">{t("Instagram Connection")}</h2>
@@ -195,9 +199,9 @@ export default function SettingsPage() {
                 className="flex flex-col gap-3 rounded border border-border bg-surface/70 p-4 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div>
-                  <p className="text-sm font-semibold text-foreground">
-                    @{account.username}
-                  </p>
+                  <div className="or-actions">
+                    <ProfileIdentity account={account} />
+                  </div>
                   <p className="mt-1 text-xs text-muted">
                     {account.provider === "ZERNIO" ? t("Connected via Zernio") : <>{t("Token expires")}{" "}
                     {account.tokenExpiresAt
@@ -230,8 +234,10 @@ export default function SettingsPage() {
         </div>
       </section>
 
+      <ZernioConnection canManage={canManageMembers} />
+
       <section className="panel rounded p-4 sm:p-6">
-        <h2 className="text-base font-semibold mb-6">{t("Team")}</h2>
+        <h2 className="text-base font-semibold mb-5">{t("Team")}</h2>
         <div className="space-y-3">
           {membersData?.members.map((member) => (
             <div

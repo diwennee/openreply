@@ -54,6 +54,7 @@ export interface OverviewPost {
   permalink: string | null;
   thumbnailUrl: string | null;
   mediaType: string;
+  rawMediaType?: string;
   timestamp: string;
   views: number | null;
   reach: number | null;
@@ -181,6 +182,7 @@ export async function GET(request: NextRequest) {
         permalink: m.permalink ?? null,
         thumbnailUrl: m.thumbnail_url ?? m.media_url ?? null,
         mediaType: m.media_product_type ?? m.media_type,
+        rawMediaType: m.media_type,
         timestamp: m.timestamp,
         views: ins?.views ?? null,
         reach: ins?.reach ?? null,

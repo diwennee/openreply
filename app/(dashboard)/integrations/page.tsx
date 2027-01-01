@@ -51,11 +51,11 @@ export default function IntegrationsPage() {
     finally { setBusy(false); }
   }
 
-  return <div className="mx-auto max-w-4xl space-y-6 p-6">
+  return <div className="mx-auto max-w-4xl or-page">
     <h1 className="text-2xl font-semibold">{t("API & MCP")}</h1>
     <p className="text-muted">{t("Workspace-scoped, read-only keys. No key can modify campaigns or send messages. Only admins and owners can manage keys.")}</p>
     {notice && <p role="status">{notice}</p>}
-    <section className="space-y-3 rounded border border-border p-4">
+    <section className="card space-y-3 rounded border border-border p-4">
       <label className="block">{t("Key name")}<input maxLength={100} disabled={busy} className="w-full rounded border border-border p-2" value={name} onChange={e => setName(e.target.value)} /></label>
       <label className="block">{t("Key lifetime")}<select disabled={busy} value={days} onChange={e => setDays(Number(e.target.value))} className="ml-3 rounded border border-border p-2">
         {[30, 60, 90].map(value => <option key={value} value={value}>{t("{days} days", { days: value })}</option>)}
@@ -69,12 +69,12 @@ export default function IntegrationsPage() {
         <button className="ml-4" onClick={() => setToken("")}>{t("Hide key")}</button>
       </div>}
     </section>
-    <section className="space-y-3">{keys.map(key => <div key={key.id} className="rounded border border-border p-4">
+    <section className="card space-y-3">{keys.map(key => <div key={key.id} className="rounded border border-border p-4">
       <strong>{key.name}</strong>
       <p className="text-sm">campaigns:read · {t("Expires: {date}", { date: new Date(key.expiresAt).toLocaleDateString(locale) })}</p>
       {key.revokedAt ? <span>{t("Revoked")}</span> : <button disabled={busy} onClick={() => revoke(key)} className="text-red-500">{t("Revoke key")}</button>}
     </div>)}</section>
-    <section className="space-y-2 text-sm">
+    <section className="card space-y-2 text-sm">
       <h2 className="font-semibold">{t("Connection")}</h2>
       <p>MCP: <code>/api/mcp</code> · REST: <code>/api/v1/campaigns</code></p>
       <p>{t("Streamable HTTP with an Authorization: Bearer header. This server does not provide OAuth; use a client that supports custom headers.")}</p>

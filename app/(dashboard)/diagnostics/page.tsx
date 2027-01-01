@@ -1,5 +1,15 @@
 "use client";
 
+import Link from "next/link";
+import {
+  ArrowClockwise,
+  ArrowRight,
+  Pulse,
+  Stack,
+  Timer,
+  WarningCircle,
+  Lightning,
+} from "@phosphor-icons/react";
 import { useI18n } from "@/lib/i18n/provider";
 import { useEffect, useState } from "react";
 import StatusBadge from "@/components/status-badge";
@@ -61,13 +71,7 @@ function EmptyState({ label }: { label: string }) {
   return <p className="py-5 text-center text-sm text-muted">{label}</p>;
 }
 
-function Section({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="panel rounded p-4 sm:p-6">
       <h2 className="text-base font-semibold text-foreground">{title}</h2>
@@ -81,69 +85,70 @@ export default function DiagnosticsPage() {
   const [data, setData] = useState<DiagnosticsData | null>(null);
   const [loading, setLoading] = useState(true);
 
-  async function refreshDiagnostics() {
-    setLoading(true);
-    const response = await fetch("/api/admin/diagnostics");
-    const payload = await response.json();
-    if (payload.success) {
-      setData(payload.data);
-    }
-    setLoading(false);
-  }
-
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
-    let active = true;
-
-    async function loadInitialDiagnostics() {
-      const response = await fetch("/api/admin/diagnostics");
-      const payload = await response.json();
-      if (active && payload.success) {
-        setData(payload.data);
-      }
-      if (active) {
-        setLoading(false);
-      }
-    }
-
-    void loadInitialDiagnostics();
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  if (loading && !data) {
-    return <div className="panel rounded p-8 h-64" />;
+    const ctrl = new AbortController();
+    fetch("/api/admin/diagnostics", { signal: ctrl.signal })
+      .then((r) => r.json())
+      .then((payload) => {
+        if (!ctrl.signal.aborted) setData(payload.success ? payload.data : null);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setData(null);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [revision]);
+  function refreshDiagnostics() {
+    setLoading(true);
+    setRevision((n) => n + 1);
   }
-
+  if (loading && !data) return <div className="card or-empty">{t("Loading…")}</div>;
+  if (!data)
+    return (
+      <div className="card or-empty" role="alert">
+        {t("Could not load data")}{" "}
+        <button className="action" onClick={refreshDiagnostics}>
+          {t("Refresh")}
+        </button>
+      </div>
+    );
+  const queueIcons = { waiting: Stack, active: Lightning, delayed: Timer, failed: WarningCircle };
   const workerAgeSeconds =
-    data?.workerHealth.ageMs == null
-      ? null
-      : Math.round(data.workerHealth.ageMs / 1000);
+    data?.workerHealth.ageMs == null ? null : Math.round(data.workerHealth.ageMs / 1000);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+    <div className="or-page">
+      <div className="page-heading">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">
-            {t("Production Diagnostics")}
-          </h1>
+          <h1 className="text-2xl font-bold text-foreground">{t("Production Diagnostics")}</h1>
           <p className="mt-1 text-sm text-muted">
             {t("Health, queues, webhook failures, billing events, and worker alerts.")}
           </p>
         </div>
-        <button
-          onClick={() => void refreshDiagnostics()}
-          className="rounded border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground transition hover:border-border-hover"
-        >
-          {t("Refresh")}
-        </button>
+        <div className="or-actions">
+          <Link className="action" href="/logs?status=FAILED">
+            {t("Failed")} · {t("DM Logs")}
+            <ArrowRight size={16} />
+          </Link>
+          <button className="action" onClick={refreshDiagnostics} disabled={loading}>
+            <ArrowClockwise size={16} className={loading ? "animate-spin" : ""} />
+            {t("Refresh")}
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3">
-        <div className="panel rounded p-4 sm:p-5">
+      <div className="grid grid-cols-2 gap-4 xl:grid-cols-6">
+        <div className="panel col-span-2 rounded p-4 sm:p-5">
           <p className="text-xs font-semibold uppercase text-muted">
-            {t("Worker health")}
+            <span className="or-label">
+              <i className="or-tile">
+                <Pulse size={19} />
+              </i>
+              {t("Worker health")}
+            </span>
           </p>
           <p
             className={`mt-3 text-2xl font-bold ${
@@ -158,16 +163,22 @@ export default function DiagnosticsPage() {
               : t("Last heartbeat {seconds}s ago", { seconds: workerAgeSeconds })}
           </p>
         </div>
-        {["waiting", "active", "delayed", "failed"].map((key) => (
-          <div key={key} className="panel rounded p-4 sm:p-5">
-            <p className="text-xs font-semibold uppercase text-muted">
-              {t("Queue")} {label(key)}
-            </p>
-            <p className="mt-3 text-2xl font-bold text-foreground">
-              {data?.queueCounts[key] ?? 0}
-            </p>
-          </div>
-        ))}
+        {(Object.keys(queueIcons) as Array<keyof typeof queueIcons>).map((key) => {
+          const Icon = queueIcons[key];
+          return (
+            <div key={key} className="panel rounded p-4 sm:p-5">
+              <p className="text-xs font-semibold uppercase text-muted">
+                <span className="or-label">
+                  <i className="or-tile">
+                    <Icon size={18} />
+                  </i>
+                  {t("Queue")} {label(key)}
+                </span>
+              </p>
+              <p className="mt-3 text-2xl font-bold text-foreground">{data?.queueCounts[key] ?? 0}</p>
+            </div>
+          );
+        })}
       </div>
 
       <Section title={t("Recent Worker Alerts")}>
@@ -210,12 +221,8 @@ export default function DiagnosticsPage() {
                     </p>
                     <StatusBadge status={item.status} />
                   </div>
-                  <p className="mt-1 truncate text-xs text-muted">
-                    {item.commentText}
-                  </p>
-                  {item.errorMessage && (
-                    <p className="mt-1 text-xs text-error">{item.errorMessage}</p>
-                  )}
+                  <p className="mt-1 truncate text-xs text-muted">{item.commentText}</p>
+                  {item.errorMessage && <p className="mt-1 text-xs text-error">{item.errorMessage}</p>}
                 </div>
               ))}
             </div>
@@ -232,12 +239,8 @@ export default function DiagnosticsPage() {
                   <p className="text-sm font-semibold text-foreground">
                     {event.object ?? t("Instagram webhook")}
                   </p>
-                  <p className="mt-1 text-xs text-error">
-                    {event.errorMessage ?? t("Unknown error")}
-                  </p>
-                  <p className="mt-1 text-xs text-muted">
-                    {formatDate(event.createdAt, locale)}
-                  </p>
+                  <p className="mt-1 text-xs text-error">{event.errorMessage ?? t("Unknown error")}</p>
+                  <p className="mt-1 text-xs text-muted">{formatDate(event.createdAt, locale)}</p>
                 </div>
               ))}
             </div>
@@ -253,12 +256,8 @@ export default function DiagnosticsPage() {
             <div className="space-y-3">
               {data.tokenRefreshFailures.map((event) => (
                 <div key={event.id} className="border-b border-border pb-3 last:border-0">
-                  <p className="text-sm font-semibold text-foreground">
-                    {event.message}
-                  </p>
-                  <p className="mt-1 text-xs text-muted">
-                    {formatDate(event.createdAt, locale)}
-                  </p>
+                  <p className="text-sm font-semibold text-foreground">{event.message}</p>
+                  <p className="mt-1 text-xs text-muted">{formatDate(event.createdAt, locale)}</p>
                 </div>
               ))}
             </div>
@@ -266,14 +265,16 @@ export default function DiagnosticsPage() {
             <EmptyState label={t("No token refresh failures.")} />
           )}
         </Section>
-
       </div>
 
       <Section title={t("Operational Event Timeline")}>
         {data?.operationalEvents.length ? (
           <div className="space-y-3">
             {data.operationalEvents.map((event) => (
-              <div key={event.id} className="grid gap-2 border-b border-border pb-3 last:border-0 sm:grid-cols-[140px_1fr_auto]">
+              <div
+                key={event.id}
+                className="grid gap-2 border-b border-border pb-3 last:border-0 sm:grid-cols-[140px_1fr_auto]"
+              >
                 <p className="text-xs font-semibold text-muted">{event.source}</p>
                 <p className="text-sm text-foreground">{event.message}</p>
                 <p className="text-xs text-muted">{formatDate(event.createdAt, locale)}</p>

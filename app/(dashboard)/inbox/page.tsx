@@ -13,7 +13,8 @@
 import type { Locale } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 import { useCallback, useEffect, useRef, useState } from "react";
-import AccountSelect, { type AccountOption } from "@/components/account-select";
+import { useProfileScope } from "@/components/dashboard-shell";
+import Link from "next/link";
 import { readCache, writeCache } from "@/lib/client-cache";
 import type { ConversationListItem } from "@/app/api/instagram/conversations/route";
 import type { ThreadMessage } from "@/app/api/instagram/conversations/[id]/route";
@@ -39,14 +40,8 @@ function formatTime(iso: string | null, locale: Locale): string {
 
 export default function InboxPage() {
   const { t, locale } = useI18n();
-  const [accounts, setAccounts] = useState<AccountOption[]>([]);
-  // Seed from the last-used account so a revisit can paint the cached
-  // conversation list immediately, before the account list even loads.
-  const [selectedAccountId, setSelectedAccountId] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return window.sessionStorage.getItem("inbox:selectedAccount") ?? "";
-  });
-
+  const { accounts, accountId: selectedAccountId } = useProfileScope();
+  const [search, setSearch] = useState("");
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
   const [convLoading, setConvLoading] = useState(true);
   const [convError, setConvError] = useState<string | null>(null);
@@ -63,34 +58,6 @@ export default function InboxPage() {
   const conversationRequests = useRef(new Set<string>());
 
   const active = conversations.find((c) => c.id === activeId) ?? null;
-
-  // Accounts for the selector; default to the first connected account. Uses the
-  // lightweight accounts endpoint (one query) rather than the heavy dashboard
-  // stats aggregation, so the inbox isn't gated on analytics before it can load.
-  useEffect(() => {
-    fetch("/api/instagram/accounts")
-      .then((r) => r.json())
-      .then((payload) => {
-        if (!payload.success) return;
-        const next: AccountOption[] = payload.data.instagramAccounts ?? [];
-        setAccounts(next);
-        setSelectedAccountId((prev) => {
-          // Keep the seeded account only if it's still connected; otherwise
-          // fall back to the default so a removed account can't wedge the inbox.
-          const stillValid = prev && next.some((a) => a.id === prev);
-          return stillValid
-            ? prev
-            : payload.data.selectedInstagramAccountId || next[0]?.id || "";
-        });
-      })
-      .catch(() => setAccounts([]));
-  }, []);
-
-  // Remember the chosen account for the next visit.
-  useEffect(() => {
-    if (typeof window === "undefined" || !selectedAccountId) return;
-    window.sessionStorage.setItem("inbox:selectedAccount", selectedAccountId);
-  }, [selectedAccountId]);
 
   const loadConversations = useCallback(
     async (silent: boolean) => {
@@ -262,21 +229,25 @@ export default function InboxPage() {
     }
   }
 
+  const query = search.trim().toLowerCase().replace(/^@/, "");
+  const matching = conversations.filter(
+    (c) => !query || [c.contact.username, c.lastMessage?.text].some((v) => v?.toLowerCase().includes(query))
+  );
+  if (!selectedAccountId) {
+    return (
+      <div className="card or-empty">
+        <Link className="action" href="/settings">{t("Connect Instagram")}</Link>
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
-      <div className="flex items-end justify-between gap-4">
-        <h1 className="text-lg font-semibold text-foreground">{t("Inbox")}</h1>
-        {accounts.length > 1 && (
-          <AccountSelect
-            accounts={accounts}
-            value={selectedAccountId}
-            onChange={setSelectedAccountId}
-            includeAll={false}
-          />
-        )}
+      <div className="page-heading">
+        <h1>{t("Inbox")}</h1>
+        <span className="text-muted">@{accounts.find((a) => a.id === selectedAccountId)?.username}</span>
       </div>
 
-      <div className="grid h-[calc(100dvh-11rem)] grid-cols-1 overflow-hidden rounded border border-border sm:grid-cols-[300px_1fr]">
+      <div className="card grid h-[calc(100dvh-13rem)] min-h-80 grid-cols-1 overflow-hidden rounded border border-border sm:grid-cols-[300px_1fr]">
         {/* Conversation list. On mobile it takes the full pane and is hidden
             once a thread is open (ManyChat-style); on sm+ it is always shown. */}
         <div
@@ -285,7 +256,15 @@ export default function InboxPage() {
           }`}
         >
           <div className="shrink-0 border-b border-border px-4 py-3 text-sm font-semibold text-foreground">
-            {t("Conversations")}
+            {t("Conversations")} · {matching.length}
+            <input
+              className="control mt-3 w-full font-normal"
+              type="search"
+              aria-label={t("Search")}
+              placeholder={t("Search")}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto">
             {convLoading ? (
@@ -294,8 +273,10 @@ export default function InboxPage() {
               <p className="px-4 py-6 text-sm text-error">{convError === "Failed to load conversations" ? t("Failed to load conversations") : convError}</p>
             ) : conversations.length === 0 ? (
               <p className="px-4 py-6 text-sm text-muted">{t("No conversations yet.")}</p>
+            ) : !matching.length ? (
+              <p className="or-empty">{t("No results")}</p>
             ) : (
-              conversations.map((c) => {
+              matching.map((c) => {
                 const isActive = c.id === activeId;
                 return (
                   <button
@@ -303,7 +284,7 @@ export default function InboxPage() {
                     type="button"
                     onClick={() => openConversation(c.id)}
                     className={`block w-full border-b border-border px-4 py-3 text-left ${
-                      isActive ? "bg-surface-hover" : "hover:bg-surface-hover"
+                      isActive ? "bg-accent/10" : "hover:bg-surface-hover"
                     }`}
                   >
                     <div className="flex items-baseline justify-between gap-2">

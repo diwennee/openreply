@@ -1,36 +1,41 @@
 "use client";
 
-/**
- * DM Logs Page
- *
- * Filterable, paginated table of DM logs.
- */
-
+import { Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import Link from "next/link";
+import { ArrowRight, ChatText, WarningCircle } from "@phosphor-icons/react";
 import { useI18n } from "@/lib/i18n/provider";
-import { useEffect, useState, useCallback } from "react";
-import AccountSelect, { type AccountOption } from "@/components/account-select";
 import StatusBadge from "@/components/status-badge";
+import { useProfileScope } from "@/components/dashboard-shell";
+import { DateFilter, Details, ExportCsv, Pagination } from "@/components/workspace-controls";
+import { allDates, logDates } from "@/lib/workspace-views";
 
-interface DmLog {
+interface Log {
   id: string;
+  automationId: string;
+  automation: { name: string };
+  instagramAccount: { username: string };
   commenterId: string;
   commenterName: string | null;
   commentText: string;
+  matchedKeyword: string | null;
   status: string;
-  errorMessage: string | null;
+  attempts: number;
   createdAt: string;
-  automation: { name: string; keywords: string[] };
-  instagramAccount: { username: string };
+  dmSentAt: string | null;
+  dmDeliveryUnconfirmed: boolean;
+  publicReplyDeliveryUnconfirmed: boolean;
+  errorMessage: string | null;
+  publicReplySentAt: string | null;
+  publicReplyError: string | null;
 }
-
-interface Pagination {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
+interface Result {
+  logs: Log[];
+  counts: Record<string, number>;
+  campaigns: { name: string; id: string }[];
+  pagination: { page: number; total: number; totalPages: number };
 }
-
-const STATUS_FILTERS = [
+const statuses = [
   "ALL",
   "SENT",
   "FAILED",
@@ -38,205 +43,298 @@ const STATUS_FILTERS = [
   "SKIPPED_RATE_LIMIT",
   "SKIPPED_PLAN_LIMIT",
   "SKIPPED_DEDUP",
+  "SKIPPED_NO_MATCH",
 ];
 
-export default function LogsPage() {
-  const { t, label, locale } = useI18n();
-  const [logs, setLogs] = useState<DmLog[]>([]);
-  const [pagination, setPagination] = useState<Pagination | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [accounts, setAccounts] = useState<AccountOption[]>([]);
-  const [selectedAccountId, setSelectedAccountId] = useState("all");
-  const [page, setPage] = useState(1);
-
-  const fetchLogs = useCallback(async () => {
-    try {
-      const params = new URLSearchParams({ page: String(page), limit: "20" });
-      if (statusFilter !== "ALL") params.set("status", statusFilter);
-      if (selectedAccountId !== "all") {
-        params.set("instagramAccountId", selectedAccountId);
-      }
-
-      const res = await fetch(`/api/logs?${params}`);
-      const data = await res.json();
-      if (data.success) {
-        setLogs(data.data.logs);
-        setPagination(data.data.pagination);
-      }
-    } catch (err) {
-      console.error("Failed to fetch logs:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [page, statusFilter, selectedAccountId]);
-
-  useEffect(() => {
-    fetch("/api/dashboard/stats")
-      .then((res) => res.json())
-      .then((payload) => {
-        if (payload.success) setAccounts(payload.data.instagramAccounts ?? []);
-      })
-      .catch(console.error);
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void fetchLogs();
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [fetchLogs]);
-
-  function handleFilterChange(status: string) {
-    setLoading(true);
-    setStatusFilter(status);
-    setPage(1);
-  }
-
-  function handleAccountChange(accountId: string) {
-    setLoading(true);
-    setSelectedAccountId(accountId);
-    setPage(1);
-  }
-
+function LogDetails({ log, close }: { log: Log; close: () => void }) {
+  const { t, locale } = useI18n();
+  const date = (s: string) => new Date(s).toLocaleString(locale);
   return (
-    <div className="space-y-6">
-      {/* Filters */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex flex-wrap gap-2">
-          {STATUS_FILTERS.map((status) => (
-            <button
-              key={status}
-              onClick={() => handleFilterChange(status)}
-              className={`
-                px-3 py-1.5 rounded-lg text-xs font-medium transition-all
-                ${
-                  statusFilter === status
-                    ? "bg-accent/15 text-accent border border-accent/20"
-                    : "bg-surface text-muted border border-border hover:border-border-hover hover:text-foreground"
-                }
-              `}
+    <Details title={t("Delivery details")} close={close}>
+      <div className="or-actions mb-4">
+        <i className="or-tile">
+          <ChatText size={18} />
+        </i>
+        <b>@{log.commenterName || log.commenterId}</b>
+        <StatusBadge status={log.status} />
+      </div>
+      <p className="rounded-xl bg-surface p-4 whitespace-pre-wrap">
+        {log.commentText || t("(no text)")}
+      </p>
+      <div className="pair">
+        <span>{t("Campaign")}</span>
+        <Link href={"/campaigns/" + log.automationId} className="text-accent text-right">
+          {log.automation.name}
+        </Link>
+      </div>
+      <div className="pair">
+        <span>{t("Instagram account")}</span>
+        <strong>@{log.instagramAccount.username}</strong>
+      </div>
+      <div className="pair">
+        <span>{t("Keyword")}</span>
+        <strong>{log.matchedKeyword || "—"}</strong>
+      </div>
+      <div className="pair">
+        <span>{t("Date created")}</span>
+        <strong>{date(log.createdAt)}</strong>
+      </div>
+      <div className="pair">
+        <span>{t("Attempts")}</span>
+        <strong>{log.attempts}</strong>
+      </div>
+      {log.dmSentAt && (
+        <div className="pair">
+          <span>{t("DM sent")}</span>
+          <strong>{date(log.dmSentAt)}</strong>
+        </div>
+      )}
+      {log.dmDeliveryUnconfirmed && <p className="mt-3 text-warning">{t("Delivery unconfirmed")}</p>}
+      {log.errorMessage && (
+        <p className="mt-3 rounded-lg bg-red-50 p-3 text-error">{log.errorMessage}</p>
+      )}
+      {(log.publicReplySentAt || log.publicReplyError || log.publicReplyDeliveryUnconfirmed) && (
+        <>
+          <h3 className="mt-5 font-semibold">{t("Public reply")}</h3>
+          {log.publicReplySentAt && <p>{date(log.publicReplySentAt)}</p>}
+          {log.publicReplyDeliveryUnconfirmed && (
+            <p className="text-warning">{t("Delivery unconfirmed")}</p>
+          )}
+          {log.publicReplyError && <p className="text-error">{log.publicReplyError}</p>}
+        </>
+      )}
+      {log.status === "FAILED" && (
+        <Link href="/diagnostics" className="action mt-6">
+          {t("Diagnostics")}
+          <ArrowRight size={15} />
+        </Link>
+      )}
+    </Details>
+  );
+}
+
+function LogList() {
+  const { t, label, locale } = useI18n();
+  const { accountId } = useProfileScope();
+  const search = useSearchParams();
+  const preset = search.get("status");
+  const [status, setStatus] = useState(preset && statuses.includes(preset) ? preset : "ALL");
+  const [query, setQuery] = useState("");
+  const [dates, setDates] = useState(allDates);
+  // A campaign link only applies to the profile it came from.
+  const [campaign, setCampaign] = useState(
+    !search.has("account") || search.get("account") === accountId || accountId === "all"
+      ? (search.get("campaign") ?? "")
+      : ""
+  );
+  const [page, setPage] = useState(1);
+  const [response, setResponse] = useState<{ key: string; data: Result | null } | null>(null);
+  const [selected, select] = useState<Log | null>(null);
+  const params = logDates(dates);
+  params.set("page", String(page));
+  if (accountId) params.set("instagramAccountId", accountId);
+  if (query.trim()) params.set("q", query.trim());
+  if (campaign) params.set("campaign", campaign);
+  if (status !== "ALL") params.set("status", status);
+  const key = params.toString();
+  const data = response?.key === key ? response.data : undefined;
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(
+      async () => {
+        try {
+          const result = await fetch("/api/logs?" + key, { signal: ctrl.signal }).then((r) => r.json());
+          if (!ctrl.signal.aborted) setResponse({ key, data: result.success ? result.data : null });
+        } catch {
+          if (!ctrl.signal.aborted) setResponse({ key, data: null });
+        }
+      },
+      query ? 240 : 0
+    );
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [key, query]);
+  const headers = [t("Contact"), t("Campaign"), t("Keyword"), t("Status"), t("Date")];
+  return (
+    <div className="or-page">
+      <div className="page-heading">
+        <div>
+          <h1>{t("DM Logs")}</h1>
+          <p>{t("Delivery details")}</p>
+        </div>
+        <ExportCsv
+          file={"dm-logs-" + page}
+          label={t("Export page")}
+          rows={[
+            [...headers, t("Instagram account"), t("Comment"), t("Attempts")],
+            ...(data?.logs ?? []).map((l) => [
+              l.commenterName || l.commenterId,
+              l.automation.name,
+              l.matchedKeyword,
+              label(l.status),
+              l.createdAt,
+              l.instagramAccount.username,
+              l.commentText,
+              l.attempts,
+            ]),
+          ]}
+        />
+      </div>
+      <section className="card">
+        <div className="row-tools">
+          <input
+            type="search"
+            aria-label={t("Search")}
+            className="control w-72"
+            placeholder={t("Search contacts and comments")}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setPage(1);
+            }}
+          />
+          <div className="or-actions">
+            <select
+              className="control w-52"
+              aria-label={t("Campaign")}
+              value={campaign}
+              onChange={(e) => {
+                setCampaign(e.target.value);
+                setPage(1);
+              }}
             >
-              {label(status)}
+              <option value="">{t("All campaigns")}</option>
+              {response?.data?.campaigns.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <DateFilter
+              label={t("Date")}
+              value={dates}
+              change={(d) => {
+                setDates(d);
+                setPage(1);
+              }}
+            />
+          </div>
+        </div>
+        <div className="or-tabs mx-5">
+          {statuses.map((s) => (
+            <button
+              key={s}
+              aria-pressed={status === s}
+              onClick={() => {
+                setStatus(s);
+                setPage(1);
+              }}
+            >
+              {label(s)} <span>{data ? (data.counts[s] ?? 0) : ""}</span>
             </button>
           ))}
         </div>
-        {accounts.length > 1 && (
-          <AccountSelect
-            accounts={accounts}
-            value={selectedAccountId}
-            onChange={handleAccountChange}
-          />
-        )}
-      </div>
-
-      {/* Table */}
-      <div className="panel rounded overflow-hidden">
-        {/* Six columns don't fit a phone; the table keeps its width and scrolls
-            horizontally inside the panel rather than crushing every cell. */}
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-sm">
-            <thead>
-              <tr className="border-b border-border text-left">
-                <th className="px-4 py-4 text-xs font-semibold text-muted uppercase tracking-wider sm:px-6">{t("Commenter")}</th>
-                <th className="px-4 py-4 text-xs font-semibold text-muted uppercase tracking-wider sm:px-6">{t("Comment")}</th>
-                <th className="px-4 py-4 text-xs font-semibold text-muted uppercase tracking-wider sm:px-6">{t("Campaign")}</th>
-                <th className="px-4 py-4 text-xs font-semibold text-muted uppercase tracking-wider sm:px-6">{t("Account")}</th>
-                <th className="px-4 py-4 text-xs font-semibold text-muted uppercase tracking-wider sm:px-6">{t("Status")}</th>
-                <th className="px-4 py-4 text-xs font-semibold text-muted uppercase tracking-wider sm:px-6">{t("Time")}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {loading && (
-                <>
-                  {[...Array(5)].map((_, i) => (
-                    <tr key={i}>
-                      <td colSpan={6} className="px-4 py-4 sm:px-6">
-                        <div className="h-4 bg-surface-hover rounded" />
+        {data === undefined ? (
+          <p className="or-empty">{t("Loading…")}</p>
+        ) : data === null ? (
+          <p className="or-empty" role="alert">
+            {t("Could not load data")}{" "}
+            <button className="action" onClick={() => location.reload()}>
+              {t("Refresh")}
+            </button>
+          </p>
+        ) : !data.logs.length ? (
+          <div className="or-empty">
+            <p>{t("No results")}</p>
+            <button
+              className="action mt-4"
+              onClick={() => {
+                setPage(1);
+                setQuery("");
+                setStatus("ALL");
+                setDates(allDates);
+                setCampaign("");
+              }}
+            >
+              {t("Reset filters")}
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="or-table">
+                <thead>
+                  <tr>
+                    {headers.map((h) => (
+                      <th key={h}>{h}</th>
+                    ))}
+                    <th aria-label={t("Delivery details")} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.logs.map((l) => (
+                    <tr key={l.id} className="cursor-pointer" onClick={() => select(l)}>
+                      <td>
+                        <button className="post-title" onClick={() => select(l)}>
+                          <i className="or-tile">
+                            <ChatText size={17} />
+                          </i>
+                          <span className="min-w-0">
+                            <strong>@{l.commenterName || l.commenterId}</strong>
+                            <span className="block or-truncate text-muted">
+                              {l.commentText || t("(no text)")}
+                            </span>
+                          </span>
+                        </button>
+                      </td>
+                      <td className="max-w-56 truncate">
+                        {l.automation.name}
+                        <small className="block text-muted">@{l.instagramAccount.username}</small>
+                      </td>
+                      <td className="max-w-36 truncate">{l.matchedKeyword || "—"}</td>
+                      <td>
+                        <StatusBadge status={l.status} />
+                      </td>
+                      <td>
+                        {new Date(l.createdAt).toLocaleString(locale, {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </td>
+                      <td>
+                        {l.errorMessage || l.publicReplyError ? (
+                          <WarningCircle size={18} className="text-error" />
+                        ) : (
+                          <ArrowRight size={17} />
+                        )}
                       </td>
                     </tr>
                   ))}
-                </>
-              )}
-              {!loading && logs.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-muted sm:px-6">
-                    {t("No logs found")}
-                  </td>
-                </tr>
-              )}
-              {!loading &&
-                logs.map((log) => (
-                  <tr key={log.id} className="hover:bg-surface-hover/50 transition-colors">
-                    <td className="px-4 py-4 sm:px-6">
-                      <span className="font-medium text-foreground">
-                        @{log.commenterName ?? log.commenterId.slice(0, 8)}
-                      </span>
-                    </td>
-                    <td className="px-4 py-4 max-w-[200px] sm:px-6">
-                      <span className="text-muted truncate block">{log.commentText}</span>
-                    </td>
-                    <td className="px-4 py-4 sm:px-6">
-                      <span className="text-muted">{log.automation.name}</span>
-                    </td>
-                    <td className="px-4 py-4 sm:px-6">
-                      <span className="text-muted">@{log.instagramAccount.username}</span>
-                    </td>
-                    <td className="px-4 py-4 sm:px-6">
-                      <StatusBadge status={log.status} />
-                    </td>
-                    <td className="px-4 py-4 text-muted whitespace-nowrap sm:px-6">
-                      {new Date(log.createdAt).toLocaleString(locale, {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </td>
-                  </tr>
-                ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Pagination */}
-        {pagination && pagination.totalPages > 1 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 border-t border-border sm:px-6">
-            <p className="text-xs text-muted">
-              {t("Showing {start}–{end} of {total}", {
-                start: (pagination.page - 1) * pagination.limit + 1,
-                end: Math.min(pagination.page * pagination.limit, pagination.total),
-                total: pagination.total,
-              })}
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                disabled={page <= 1}
-                onClick={() => {
-                  setLoading(true);
-                  setPage(page - 1);
-                }}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-muted border border-border hover:text-foreground hover:border-border-hover transition-all disabled:opacity-30 disabled:pointer-events-none"
-              >
-                {t("Previous")}
-              </button>
-              <span className="text-xs text-muted px-2">
-                {page} / {pagination.totalPages}
-              </span>
-              <button
-                disabled={page >= pagination.totalPages}
-                onClick={() => {
-                  setLoading(true);
-                  setPage(page + 1);
-                }}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-muted border border-border hover:text-foreground hover:border-border-hover transition-all disabled:opacity-30 disabled:pointer-events-none"
-              >
-                {t("Next")}
-              </button>
+                </tbody>
+              </table>
             </div>
-          </div>
+            <div className="table-footer">
+              <span>
+                {data.pagination.total.toLocaleString(locale)} · {label(status)}
+              </span>
+              <Pagination page={page} change={setPage} total={data.pagination.totalPages} />
+            </div>
+          </>
         )}
-      </div>
+      </section>
+      {selected && <LogDetails log={selected} close={() => select(null)} />}
     </div>
+  );
+}
+export default function LogsPage() {
+  return (
+    <Suspense>
+      <LogList />
+    </Suspense>
   );
 }
