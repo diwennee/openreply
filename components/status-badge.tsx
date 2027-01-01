@@ -3,7 +3,7 @@
 import type { StaticMessageKey } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 /**
- * Status label for DM status. Plain text; color carries the state.
+ * Keep a readable status label next to each colored indicator.
  */
 
 const statusConfig: Record<string, { text: string; label: StaticMessageKey }> = {
@@ -25,7 +25,7 @@ export default function StatusBadge({ status }: StatusBadgeProps) {
   const config = statusConfig[status] ?? statusConfig.PENDING;
 
   return (
-    <span className={`shrink-0 whitespace-nowrap text-sm ${config.text}`}>
+    <span data-status={status} className={`status-chip ${config.text}`}>
       {t(config.label)}
     </span>
   );

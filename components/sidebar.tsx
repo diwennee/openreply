@@ -1,116 +1,147 @@
 "use client";
 
-/**
- * Sidebar Navigation
- *
- * Text-only nav with active state and workspace section.
- */
-
-import LanguageSwitcher from "@/components/language-switcher";
+import { useEffect, useRef } from "react";
+import {
+  CirclesFour,
+  ChartLineUp,
+  ChatsCircle,
+  Lightning,
+  PaperPlaneTilt,
+  PlugsConnected,
+  Pulse,
+  GearSix,
+  Stack,
+  CaretRight,
+  X,
+} from "@phosphor-icons/react";
 import { useI18n } from "@/lib/i18n/provider";
 import Link from "next/link";
 import Image from "next/image";
 import { zernioLink } from "@/lib/zernio-links";
 import { usePathname } from "next/navigation";
 
-const navItems = [
-  { label: "Dashboard", href: "/dashboard" },
-  { label: "Overview", href: "/overview" },
-  { label: "Inbox", href: "/inbox" },
-  { label: "Campaigns", href: "/campaigns" },
-  { label: "DM Logs", href: "/logs" },
-  { label: "Settings", href: "/settings" },
-  { label: "API & MCP", href: "/integrations" },
-  { label: "Diagnostics", href: "/diagnostics" },
+export const navigation = [
+  ["Dashboard", "/dashboard", CirclesFour],
+  ["Overview", "/overview", ChartLineUp],
+  ["Inbox", "/inbox", ChatsCircle],
+  ["Campaigns", "/campaigns", Lightning],
+  ["DM Logs", "/logs", PaperPlaneTilt],
+  ["API & MCP", "/integrations", PlugsConnected],
+  ["Diagnostics", "/diagnostics", Pulse],
+  ["Settings", "/settings", GearSix],
 ] as const;
-
-interface SidebarProps {
-  isOpen: boolean;
-  onClose: () => void;
-  workspaceName: string;
-}
 
 export default function Sidebar({
   isOpen,
   onClose,
   workspaceName,
-}: SidebarProps) {
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  workspaceName: string;
+}) {
   const { t } = useI18n();
-  const pathname = usePathname();
+  const path = usePathname();
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    const focus = document.activeElement;
+    closeButton.current?.focus();
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      if (focus instanceof HTMLElement) focus.focus();
+    };
+  }, [isOpen, onClose]);
 
   return (
     <>
-      {/* Mobile overlay */}
       {isOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/60 lg:hidden"
+        <button
+          className="fixed inset-0 z-40 bg-black/35 lg:hidden"
+          aria-label={t("Close")}
           onClick={onClose}
         />
       )}
-
-      <aside
-        className={`
-          fixed top-0 left-0 z-50 h-dvh w-64 max-w-[85vw] shrink-0 bg-surface border-r border-border flex flex-col
-          transition-transform duration-200 ease-out
-          lg:h-full lg:translate-x-0 lg:static lg:z-auto
-          ${isOpen ? "translate-x-0" : "-translate-x-full"}
-        `}
-      >
-        {/* Same reason as the top bar: the drawer is full height, so the
-            wordmark would otherwise land under the status bar. */}
-        <div
-          className="px-6 py-5 border-b border-border"
-          style={{ paddingTop: "calc(1.25rem + env(safe-area-inset-top))" }}
-        >
-          <Link href="/dashboard" className="text-base font-semibold">
-            OpenReply
+      <aside className={"rail " + (isOpen ? "flex" : "hidden lg:flex")}>
+        <div className="rail-head">
+          <Link href="/dashboard" onClick={onClose}>
+            <Image
+              src="/brand/openreply-lockup-ink.svg"
+              className="wide-logo"
+              alt="OpenReply"
+              width={149}
+              height={26}
+              priority
+            />
+            <Image
+              src="/brand/openreply-symbol-ink.svg"
+              className="small-logo"
+              alt="OpenReply"
+              width={32}
+              height={32}
+            />
           </Link>
+          <button
+            className="icon-btn lg:hidden"
+            ref={closeButton}
+            onClick={onClose}
+            aria-label={t("Close")}
+          >
+            <X size={20} />
+          </button>
         </div>
-
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const isActive =
-              pathname === item.href || pathname.startsWith(item.href + "/");
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={onClose}
-                aria-current={isActive ? "page" : undefined}
-                className={`
-                  block px-3 py-2.5 rounded text-sm
-                  ${
-                    isActive
-                      ? "bg-surface-hover text-foreground font-medium"
-                      : "text-muted hover:text-foreground hover:bg-surface-hover"
-                  }
-                `}
-              >
-                {t(item.label)}
-              </Link>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto px-3 pb-6">
+          {[navigation.slice(0, 5), navigation.slice(5)].map((items, i) => (
+            <div key={i} className="nav-group">
+              <p className="rail-label">{t(i ? "Manage" : "Workspace")}</p>
+              {items.map(([label, href, Icon]) => {
+                const active = path === href || path.startsWith(href + "/");
+                return (
+                  <Link
+                    key={href}
+                    href={href}
+                    aria-current={active ? "page" : undefined}
+                    title={t(label)}
+                    aria-label={t(label)}
+                    onClick={onClose}
+                    className="nav-link"
+                  >
+                    <Icon size={20} weight={active ? "fill" : "regular"} />
+                    <span>{t(label)}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
         </nav>
-
-        <div className="px-5 py-4 border-t border-border">
-          <div className="mb-4"><LanguageSwitcher /></div>
-          <p className="text-sm text-foreground truncate">{workspaceName}</p>
-          <p className="text-xs text-muted">{t("Self-hosted")}</p>
+        <div className="rail-foot">
           <a
             href={zernioLink({ placement: "sidebar" })}
             target="_blank"
             rel="sponsored noopener noreferrer"
-            className="mt-4 flex items-center gap-3 text-xs text-muted hover:text-foreground"
+            aria-label={t("Supported by") + " Zernio"}
+            className="my-1 flex min-h-[42px] flex-wrap items-center justify-center gap-2 rounded-[10px] border border-border p-1 text-xs font-medium text-muted hover:bg-surface hover:text-foreground"
           >
             <span>{t("Supported by")}</span>
-            <Image
-              src="/brand/zernio-primary.svg"
-              alt="Zernio"
-              width={64}
-              height={20}
-              className="m-2"
-            />
+            <Image src="/brand/zernio-primary.svg" alt="Zernio" width={78} height={16} className="h-auto" />
           </a>
+          <Link
+            href="/settings"
+            className="rail-workspace"
+            onClick={onClose}
+            aria-label={t("Workspace")}
+          >
+            <Stack size={21} weight="duotone" />
+            <span className="min-w-0 flex-1">
+              <strong className="block truncate">{workspaceName}</strong>
+              <small>{t("Self-hosted")}</small>
+            </span>
+            <CaretRight size={14} />
+          </Link>
         </div>
       </aside>
     </>

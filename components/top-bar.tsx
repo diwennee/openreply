@@ -1,85 +1,265 @@
 "use client";
 
-/**
- * Top Bar
- *
- * Page title, mobile hamburger, and connection status.
- */
-
-import type { StaticMessageKey } from "@/lib/i18n";
-import { useI18n } from "@/lib/i18n/provider";
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
+import Link from "next/link";
+import { Dialog } from "@base-ui/react/dialog";
+import { Popover } from "@base-ui/react/popover";
+import {
+  Bell,
+  CaretDown,
+  Check,
+  InstagramLogo,
+  List,
+  MagnifyingGlass,
+  Plus,
+  SidebarSimple,
+  UsersThree,
+  X,
+} from "@phosphor-icons/react";
+import type { AccountOption } from "./account-select";
+import LanguageSwitcher from "./language-switcher";
+import { useI18n } from "@/lib/i18n/provider";
+import { navigation } from "./sidebar";
+import { useProfileScope } from "./dashboard-shell";
 
-const pageTitles: Record<string, StaticMessageKey> = {
-  "/dashboard": "Dashboard",
-  "/overview": "Overview",
-  "/inbox": "Inbox",
-  "/campaigns/import": "Import campaigns",
-  "/campaigns": "Campaigns",
-  "/campaigns/new": "New Campaign",
-  "/automations": "Campaigns",
-  "/automations/new": "New Campaign",
-  "/logs": "DM Logs",
-  "/settings": "Settings",
-  "/diagnostics": "Diagnostics",
-};
+interface ProfileInfo {
+  name: string | null;
+  username: string;
+  profilePictureUrl: string | null;
+}
 
-interface TopBarProps {
-  onMenuClick: () => void;
-  instagramUsername: string | null;
-  instagramAccountCount: number;
+export function ProfileIdentity({ account }: { account: AccountOption }) {
+  const [info, setInfo] = useState<ProfileInfo | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch("/api/instagram/profile?" + new URLSearchParams({ instagramAccountId: account.id }), {
+      signal: abort.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((payload) => {
+        if (payload?.success && !abort.signal.aborted) setInfo(payload.data);
+      })
+      .catch(() => {
+        /* Keep the stored identity when permissions expire. */
+      });
+    return () => abort.abort();
+  }, [account.id]);
+  const name = info?.name || account.name || account.username;
+  const src = info?.profilePictureUrl;
+  return (
+    <>
+      <span className="ig-avatar">
+        {src && !failed ? (
+          // Instagram avatars are temporary signed CDN resources.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt="" onError={() => setFailed(true)} referrerPolicy="no-referrer" />
+        ) : (
+          name.slice(0, 1).toUpperCase()
+        )}
+        <i>
+          <InstagramLogo size={12} weight="bold" />
+        </i>
+      </span>
+      <span className="profile-text">
+        <strong>{name}</strong>
+        <small>@{info?.username || account.username}</small>
+      </span>
+    </>
+  );
+}
+
+function ProfileMenu() {
+  const { t } = useI18n();
+  const { accounts, accountId, choose, allowAll } = useProfileScope();
+  const [open, toggle] = useState(false);
+  const current = accounts.find((a) => a.id === accountId);
+  if (!accounts.length)
+    return (
+      <a href="/api/instagram/connect" className="action primary">
+        <InstagramLogo size={18} />
+        {t("Connect")}
+      </a>
+    );
+  return (
+    <Popover.Root open={open} onOpenChange={toggle}>
+      <Popover.Trigger
+        className="profile-pill"
+        aria-label={
+          t("Instagram account") + (current ? " @" + current.username : " · " + t("All accounts"))
+        }
+      >
+        {current ? (
+          <ProfileIdentity key={current.id} account={current} />
+        ) : (
+          <>
+            <UsersThree size={23} />
+            {t("All accounts")}
+          </>
+        )}
+        <CaretDown size={14} />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner align="end" sideOffset={9} className="z-50">
+          <Popover.Popup className="or-menu">
+            <h2>{t("Instagram account")}</h2>
+            {allowAll && (
+              <button
+                onClick={() => {
+                  choose("all");
+                  toggle(false);
+                }}
+              >
+                <UsersThree size={23} />
+                {t("All accounts")}
+                {!current && <Check />}
+              </button>
+            )}
+            {accounts.map((a) => (
+              <button
+                key={a.id}
+                onClick={() => {
+                  choose(a.id);
+                  toggle(false);
+                }}
+                aria-pressed={accountId === a.id}
+              >
+                <ProfileIdentity account={a} />
+                {a.id === accountId && <Check size={18} weight="bold" />}
+              </button>
+            ))}
+            <Link href="/settings" onClick={() => toggle(false)}>
+              <Plus size={18} />
+              {t("Connect Instagram")}
+            </Link>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+function QuickSearch() {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [q, setQuery] = useState("");
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOpen(true);
+      }
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+  const choices = [...navigation, ["New Campaign", "/campaigns/new", Plus] as const].filter(([k]) =>
+    t(k).toLowerCase().includes(q.trim().toLowerCase())
+  );
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(v) => {
+        setOpen(v);
+        setQuery("");
+      }}
+    >
+      <Dialog.Trigger className="icon-btn gap-2 text-muted" aria-label={t("Search")}>
+        <MagnifyingGlass size={18} />
+        <span className="hidden md:block">{t("Search")}</span>
+        <kbd className="hidden md:block">⌘ K</kbd>
+      </Dialog.Trigger>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/30" />
+        <Dialog.Popup className="or-menu or-search">
+          <div className="flex items-center justify-between">
+            <Dialog.Title>{t("Search")}</Dialog.Title>
+            <Dialog.Close aria-label={t("Close")}>
+              <X size={18} />
+            </Dialog.Close>
+          </div>
+          <input
+            value={q}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("Search")}
+            aria-label={t("Search")}
+          />
+          {choices.map(([key, href, Icon]) => (
+            <Link
+              key={href}
+              href={href}
+              onClick={() => {
+                setOpen(false);
+                setQuery("");
+              }}
+            >
+              <Icon size={18} />
+              {t(key)}
+            </Link>
+          ))}
+          {!choices.length && <p className="p-3">{t("No results")}</p>}
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
 }
 
 export default function TopBar({
   onMenuClick,
-  instagramUsername,
-  instagramAccountCount,
-}: TopBarProps) {
+  onCollapse,
+}: {
+  onMenuClick: () => void;
+  onCollapse: () => void;
+}) {
   const { t } = useI18n();
-  const pathname = usePathname();
-  const title: StaticMessageKey = pageTitles[pathname] ?? (
-    pathname.endsWith("/edit") ? "Edit campaign"
-      : pathname.startsWith("/campaigns/") ? "Campaign details" : "Dashboard"
-  );
-
+  const path = usePathname();
+  const title = path.endsWith("/edit")
+    ? "Edit campaign"
+    : path === "/campaigns/new"
+      ? "New Campaign"
+      : path === "/campaigns/import"
+        ? "Import campaigns"
+        : path.startsWith("/campaigns/")
+          ? "Campaign details"
+          : (navigation.find(([, href]) => href === path)?.[0] ?? "Dashboard");
+  // An existing campaign has its own account, and a new editor may contain
+  // unsaved input. Keep its account selector inside the form.
+  const fixedCampaign = path.startsWith("/campaigns/");
+  const workspacePage = ["/diagnostics", "/integrations", "/settings"].includes(path);
   return (
-    <header
-      className="sticky top-0 z-30 flex items-center justify-between gap-3 px-4 lg:px-8 border-b border-border bg-background"
-      // Installed to the home screen the app starts at the very top of the
-      // display, so without this the title sits under the clock and battery.
-      // The inset is 0 in a browser tab and on desktop.
-      style={{
-        height: "calc(4rem + env(safe-area-inset-top))",
-        paddingTop: "env(safe-area-inset-top)",
-      }}
-    >
-      <div className="flex min-w-0 items-center gap-3 sm:gap-4">
-        <button
-          onClick={onMenuClick}
-          className="lg:hidden shrink-0 px-2.5 py-1.5 rounded border border-border text-sm text-muted hover:text-foreground"
-          aria-label={t("Toggle sidebar")}
+    <header className="workspace-top">
+      <button onClick={onMenuClick} aria-label={t("Toggle sidebar")} className="icon-btn lg:hidden">
+        <List size={22} />
+      </button>
+      <button
+        onClick={onCollapse}
+        aria-label={t("Toggle sidebar")}
+        className="icon-btn hidden lg:inline-flex"
+      >
+        <SidebarSimple size={20} />
+      </button>
+      <span className="crumb">{t(title)}</span>
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-3">
+        <QuickSearch />
+        <Link
+          className="icon-btn hidden sm:inline-flex"
+          href="/diagnostics"
+          aria-label={t("Diagnostics")}
+          title={t("Diagnostics")}
         >
-          {t("Menu")}
-        </button>
-        <h1 className="truncate text-base font-semibold sm:text-lg">{t(title)}</h1>
+          <Bell size={19} />
+        </Link>
+        <LanguageSwitcher compact />
+        {workspacePage ? (
+          <span className="hidden items-center gap-2 text-muted md:flex">
+            <UsersThree size={18} />
+            {t("Workspace")}
+          </span>
+        ) : (
+          !fixedCampaign && <ProfileMenu key={path} />
+        )}
       </div>
-
-      {instagramAccountCount > 0 ? (
-        <p className="shrink-0 truncate text-sm text-muted">
-          {instagramAccountCount > 1
-            ? t("{count} accounts", { count: instagramAccountCount })
-            : `@${instagramUsername}`}
-        </p>
-      ) : (
-        <a
-          href="/api/instagram/connect"
-          className="shrink-0 whitespace-nowrap text-sm font-medium px-3 py-1.5 rounded bg-accent text-white hover:bg-accent-hover"
-        >
-          {/* Full label needs more room than a 360px header has to spare. */}
-          <span className="sm:hidden">{t("Connect")}</span>
-          <span className="hidden sm:inline">{t("Connect Instagram")}</span>
-        </a>
-      )}
     </header>
   );
 }
